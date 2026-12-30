@@ -42,3 +42,43 @@ Compute $\mathbf{j}=-\sigma\nabla V$ and $q=|\mathbf{j}|^2/\sigma$.
 
 [Verification notes](validation/README.md) cover the analytic benchmark, mesh sensitivity
 and optional FEniCSx comparison. Both backends run in serial.
+
+## Physics switches
+
+```sh
+python main.py --mesh-only
+python main.py --no-joule
+python main.py                           # DC and Joule source, as before
+python main.py --thermal --radius 1.3
+python main.py --preset tsv --thermal --sink 293.15
+```
+
+Use --[no-]electrical, --[no-]joule and --[no-]thermal. Joule heating requires
+DC, and the coupled thermal run requires Joule heating. Mesh-only overrides
+all switches. The report records effective switches and a replay command.
+
+The steady equation is −div(k grad T) = q. Only copper generates heat.
+The bottom face is fixed at --sink (K). All other exposed faces, including
+the cavity, are adiabatic. Copper and dielectric share interface nodes.
+Use --k_cu and --k_gap in W/(m K), default 400 and 1.4. The latter is an
+illustrative oxide-like dielectric. Thermal FEM uses SciPy for either DC
+backend. There is no temperature feedback, transient response or damage.
+See temperature.png and thermal.vtu in each thermal run.
+
+### Reference geometry
+
+The tsv preset adapts the 10 µm copper diameter, 20 µm substrate height
+and 400 W/(m K) copper conductivity from [Design and implementation of
+thermal collection networks in 3-D IC structures](https://www.sciencedirect.com/science/article/pii/S240584402200007X).
+We use a 10 × 10 µm square section and a homogeneous dielectric in place
+of the cylindrical via, liner and silicon stack. Pitch (25 µm), rail length
+(55 µm), thickness (2 µm), total current (10 mA) and cooling are assumptions.
+This is a sensitivity case without experimental calibration. Explicit flags
+override preset values.
+
+Run both checks after changes. Omit --fenicsx if DOLFINx is unavailable.
+
+```sh
+python validation/check.py --fenicsx
+python validation/test_thermal.py -v
+```

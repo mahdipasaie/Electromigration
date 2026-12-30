@@ -10,7 +10,9 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from tempfile import mkdtemp
 
-from config import Config
+from config import Config, Physics, TSV
+import thermal
+from postprocessing import temperature
 from electrical import solve
 from materials import SIGMA
 from mesh import generate
@@ -44,6 +46,15 @@ The left via has a centred cavity of radius {c.radius:g} µm (zero means healthy
 Pitch is {c.pitch:g} µm. Both strips are {c.width:g} µm wide and {c.height:g} µm high,
 with a uniform out-of-plane depth of {c.depth:g} µm.
 """
+    text += (
+        "\nPreset "
+        + s["preset"]
+        + " · "
+        + ", ".join(
+            f"{key} {'on' if val else 'off'}" for key, val in s["physics"].items()
+        )
+        + "\n"
+    )
     if s["backend"] != "mesh":
         text += f"""
 ## DC results
@@ -57,11 +68,29 @@ All other copper boundaries are insulating. Conductivity is {SIGMA:g} S/m.
 | Right current | {s["right_percent"]:.4f}% |
 | Resistance | {s["resistance_mOhm"]:.5f} mΩ |
 | Potential drop | {s["voltage_mV"]:.6f} mV |
-| Joule power | {s["power_uW"]:.6f} µW |
+"""
+        if "power_uW" in s:
+            text += f'| Joule power | {s["power_uW"]:.6f} µW |\n'
+        text += f"""
 
-Current, power and residual checks passed. Maximum normalized error was {s["max_balance_error"]:.2e}
+Enabled electrical checks passed. Maximum normalized error was {s["max_balance_error"]:.2e}
 (limit 1e-6). This checks consistency only. It does not measure discretization error.
-The model does not predict temperature, degradation or lifetime.
+No degradation or lifetime prediction.
+"""
+    if "peak_K" in s:
+        text += f"""
+## Steady heat conduction (SciPy)
+
+Bottom held at {c.sink:g} K, all other surfaces including the cavity insulated.
+Copper and dielectric conductivities are {c.k_cu:g} and {c.k_gap:g} W/(m K).
+Perfect thermal contact. Electrical properties remain constant.
+
+Peak {s['peak_K']:.9g} K, rise {s['peak_rise_K']:.6g} K at (x, z) = {s['hotspot_um']} µm.
+Input {s['heat_in_W']:.6g} W, removed {s['heat_out_W']:.6g} W.
+Normalized thermal error {s['thermal_error']:.2e}.
+
+![Temperature rise](temperature.png)
+
 """
     text += f"""
 ![Simulation output](preview.png)
@@ -77,8 +106,19 @@ See [summary.json](summary.json) for input values, software versions and source 
     (folder / "report.md").write_text(text, encoding="utf-8")
 
 
-def run(c, backend="scipy", mesh_only=False, output=None):
+def run(
+    c,
+    backend="scipy",
+    mesh_only=False,
+    output=None,
+    physics=Physics(),
+    preset="default",
+):
     c.check()
+    if mesh_only:
+        physics = Physics(False, False, False)
+    physics.check()
+    mesh_only = not physics.electrical
     mode = "mesh" if mesh_only else backend
     now = datetime.now(timezone.utc)
     root = Path(output) if output else ROOT / "results"
@@ -87,8 +127,15 @@ def run(c, backend="scipy", mesh_only=False, output=None):
     folder = Path(mkdtemp(prefix=name, dir=root))
     print("Output:", folder)
     xy, cu, gap = generate(c, folder / "domain.msh")
-    command = "python main.py " + (" ".join(f"--{k} {v}" for k, v in asdict(c).items()))
+    command = f"python main.py --preset {preset} " + (
+        " ".join(f"--{k} {v}" for k, v in asdict(c).items())
+    )
     command += " --mesh-only" if mesh_only else f" --backend {backend}"
+    if not mesh_only:
+        command += "".join(
+            " --" + ("" if enabled else "no-") + key
+            for key, enabled in asdict(physics).items()
+        )
     fingerprint = hashlib.sha256()
     for file in sorted(ROOT.glob("*.py")):
         fingerprint.update(file.name.encode() + b"\0" + file.read_bytes())
@@ -96,7 +143,9 @@ def run(c, backend="scipy", mesh_only=False, output=None):
         "utc": now.isoformat(),
         "backend": mode,
         "parameters": asdict(c),
-        "units": "geometry in micrometres, current in amperes",
+        "physics": asdict(physics),
+        "preset": preset,
+        "units": "geometry in micrometres, current in amperes, k in W/(m K), sink in K",
         "conductivity_S_m": SIGMA,
         "nodes": len(xy),
         "copper": len(cu),
@@ -108,9 +157,18 @@ def run(c, backend="scipy", mesh_only=False, output=None):
     }
     sol = None
     if not mesh_only:
-        sol = solve(c, xy, cu, backend)
+        sol = solve(c, xy, cu, backend, physics.joule)
         s.update(sol[-1])
-        export(folder / "copper.vtu", sol)
+        source = (sol[3] ** 2).sum(axis=1) / SIGMA if physics.joule else None
+        export(folder / "copper.vtu", sol, source)
+        if physics.thermal:
+            cells, rise, q, stats = thermal.solve(c, xy, cu, gap, source, s["power_uW"])
+            s.update(
+                stats,
+                thermal_backend="scipy",
+                thermal_bc="bottom fixed at sink, other boundaries insulated",
+            )
+            temperature(folder, c, xy, cells, rise, q)
     picture(folder / "preview.png", c, xy, cu, gap, sol)
     record(folder, c, s)
     print((folder / "report.md").read_text(encoding="utf-8").split("![")[0])
@@ -119,16 +177,27 @@ def run(c, backend="scipy", mesh_only=False, output=None):
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description="2D via pair, fixed total current")
+    cli.add_argument("--preset", choices=["default", "tsv"], default="default")
+    units = {"current": "A", "sink": "K", "k_cu": "W/(m K)", "k_gap": "W/(m K)"}
     for f in fields(Config):
+        cli.add_argument("--" + f.name, type=float, help=units.get(f.name, "µm"))
+    for f in fields(Physics):
         cli.add_argument(
             "--" + f.name,
-            type=float,
+            action=argparse.BooleanOptionalAction,
             default=f.default,
-            help=f"default {f.default} " + ("A" if f.name == "current" else "um"),
+            help=f"default {f.default}",
         )
     cli.add_argument("--mesh-only", action="store_true")
     cli.add_argument("--backend", choices=["fenicsx", "scipy"], default="scipy")
     args = vars(cli.parse_args())
+    preset = args.pop("preset")
+    base = asdict(TSV if preset == "tsv" else Config())
+    physics = Physics(**{f.name: args.pop(f.name) for f in fields(Physics)})
     backend = args.pop("backend")
     mesh_only = args.pop("mesh_only")
-    run(Config(**args), backend, mesh_only)
+    base.update({k: v for k, v in args.items() if v is not None})
+    try:
+        run(Config(**base), backend, mesh_only, physics=physics, preset=preset)
+    except ValueError as exc:
+        cli.error(str(exc))

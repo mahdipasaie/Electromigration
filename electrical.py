@@ -1,7 +1,7 @@
 """Serial P1 conduction. Unit potential drop followed by fixed-current scaling."""
 
 import numpy as np
-from scipy.sparse import coo_matrix
+from fem import assemble
 from scipy.sparse.linalg import spsolve
 
 from materials import SIGMA, UM
@@ -52,7 +52,7 @@ def fenics_solution(x, cells, inlet, outlet):
     return result
 
 
-def solve(c, xy, cu, backend):
+def solve(c, xy, cu, backend, joule=True):
     used, inverse = np.unique(cu.ravel(), return_inverse=True)
     tri = inverse.reshape(-1, 3)
     points = xy[used]
@@ -60,7 +60,7 @@ def solve(c, xy, cu, backend):
     inlet = (abs(X) < 1e-8) & (Z >= c.height - 1e-8)
     outlet = (abs(X - c.length) < 1e-8) & (Z <= 1e-8)
     v, j, area, stats = conduction(
-        points, tri, inlet, outlet, c.current, c.depth, backend
+        points, tri, inlet, outlet, c.current, c.depth, backend, joule
     )
     p = points[tri]
     # Integrate downward current over each via, averaged along its height.
@@ -81,7 +81,7 @@ def solve(c, xy, cu, backend):
     return points, tri, v, j, {k: float(val) for k, val in stats.items()}
 
 
-def conduction(points, tri, inlet, outlet, current, depth, backend):
+def conduction(points, tri, inlet, outlet, current, depth, backend, joule=True):
     """Uniform conductor. Geometry in µm, current in A, voltage in V, J in A/m²."""
     if (
         backend not in ("scipy", "fenicsx")
@@ -91,20 +91,7 @@ def conduction(points, tri, inlet, outlet, current, depth, backend):
     ):
         raise ValueError("Check solver and distinct, nonempty terminal masks")
     # Work in SI throughout assembly, field recovery and power integration.
-    p = points[tri] * UM
-    x, z = p[:, :, 0], p[:, :, 1]
-    dx = np.roll(x, -1, axis=1) - np.roll(x, 1, axis=1)
-    dz = np.roll(z, -1, axis=1) - np.roll(z, 1, axis=1)
-    det = (x * dz).sum(axis=1)
-    if np.any(abs(det) < 1e-28):
-        raise ValueError("Degenerate triangle")
-    grad = np.stack((dz, -dx), axis=2) / det[:, None, None]
-    area = abs(det) / 2
-    local = SIGMA * depth * UM * area[:, None, None] * (grad @ grad.transpose(0, 2, 1))
-    K = coo_matrix(
-        (local.ravel(), (tri.repeat(3, axis=1).ravel(), np.tile(tri, (1, 3)).ravel())),
-        shape=(len(points),) * 2,
-    ).tocsr()
+    K, grad, area = assemble(points, tri, depth, SIGMA)
     free = ~(inlet | outlet)
     if backend == "fenicsx":
         v = fenics_solution(points, tri, inlet, outlet)
@@ -115,13 +102,14 @@ def conduction(points, tri, inlet, outlet, current, depth, backend):
     v *= current / (K @ v)[inlet].sum()
     reactions = K @ v
     j = -SIGMA * np.einsum("ni,nij->nj", v[tri], grad)
-    power = ((j * j).sum(axis=1) * area).sum() * depth * UM / SIGMA
     drop = v[inlet].mean()
     errors = {
         "terminal_error": abs(reactions[outlet].sum() + current) / current,
-        "power_error": abs(power / (drop * current) - 1),
         "interior_error": np.max(abs(reactions[free]), initial=0.0) / current,
     }
+    if joule:
+        power = ((j * j).sum(axis=1) * area).sum() * depth * UM / SIGMA
+        errors["power_error"] = abs(power / (drop * current) - 1)
     if (
         not np.isfinite(list(errors.values())).all()
         or max(errors.values()) > 1e-6
@@ -131,8 +119,9 @@ def conduction(points, tri, inlet, outlet, current, depth, backend):
     stats = dict(
         resistance_mOhm=drop / current * 1e3,
         voltage_mV=drop * 1e3,
-        power_uW=power * 1e6,
         max_balance_error=max(errors.values()),
         **errors,
     )
+    if joule:
+        stats["power_uW"] = power * 1e6
     return v, j, area, stats

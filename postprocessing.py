@@ -5,7 +5,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.collections import PolyCollection
 
-from materials import SIGMA, UM
+from materials import UM
 
 
 def picture(path, c, xy, cu, gap, solution):
@@ -75,7 +75,7 @@ def picture(path, c, xy, cu, gap, solution):
     plt.close(fig)
 
 
-def export(path, solution):
+def export(path, solution, source=None):
     import meshio
 
     p, t, v, j, _ = solution
@@ -86,6 +86,29 @@ def export(path, solution):
         point_data={"Voltage_V": v},
         cell_data={
             "J_A_per_m2": [np.column_stack((j, np.zeros(len(j))))],
-            "Joule_W_per_m3": [(j * j).sum(axis=1) / SIGMA],
+            **({"Joule_W_per_m3": [source]} if source is not None else {}),
         },
     )
+
+
+def temperature(folder, c, xy, cells, rise, q):
+    import meshio
+
+    meshio.write_points_cells(
+        folder / "thermal.vtu",
+        np.column_stack((xy * UM, np.zeros(len(xy)))),
+        [("triangle", cells)],
+        point_data={"Temperature_K": rise + c.sink, "Rise_K": rise},
+        cell_data={"Source_W_m3": [q]},
+    )
+    fig, ax = plt.subplots(figsize=(10, 5), layout="constrained")
+    field = ax.tripcolor(*xy.T, cells, rise * 1000, shading="gouraud", cmap="inferno")
+    ax.set(
+        aspect="equal",
+        xlabel="x (µm)",
+        ylabel="z (µm)",
+        title=f"Steady temperature rise above {c.sink:g} K",
+    )
+    fig.colorbar(field, ax=ax, label="Temperature rise (mK)")
+    fig.savefig(folder / "temperature.png", dpi=160)
+    plt.close(fig)

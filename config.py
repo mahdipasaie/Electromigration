@@ -16,6 +16,10 @@ class Config:
     current: float = 0.01  # total current in amperes
     size: float = 0.42  # nominal mesh spacing
 
+    k_cu: float = 400.0
+    k_gap: float = 1.4
+    sink: float = 293.15
+
     @property
     def centres(self):
         return ((self.length - self.pitch) / 2, (self.length + self.pitch) / 2)
@@ -27,8 +31,35 @@ class Config:
             and 0 <= self.radius < self.width / 2
             and 2 * self.radius < self.height
             and min(
-                self.width, self.height, self.depth, self.current, self.rail, self.size
+                self.width,
+                self.height,
+                self.depth,
+                self.current,
+                self.rail,
+                self.size,
+                self.k_cu,
+                self.k_gap,
+                self.sink,
             )
             > 0
         ):
             raise ValueError("Check via clearance, dimensions, current and mesh size.")
+
+
+@dataclass(frozen=True)
+class Physics:
+    electrical: bool = True
+    joule: bool = True
+    thermal: bool = False
+
+    def check(self):
+        if self.joule and not self.electrical:
+            raise ValueError(
+                "Joule heating requires electrical conduction. Use --no-joule."
+            )
+        if self.thermal and not self.joule:
+            raise ValueError("Thermal requires Joule heating in this workflow.")
+
+
+# Adapted thermal TSV dimensions. See README for source and assumptions.
+TSV = Config(width=10, height=20, depth=10, pitch=25, length=55, size=0.8)

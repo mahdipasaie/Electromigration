@@ -33,3 +33,22 @@ The Gmsh file uses µm. The copper VTU uses metres and maps physical (x,z) to fi
 Joule heat density is in W/m³. The colour scale clips the peaks for display only.
 These checks verify the discretization against simple cases. There is no experimental
 calibration. No thermal or mass-transport equation is solved.
+
+## Adding physics
+
+1. Test the new solver alone against an exact solution with known units and
+   boundary conditions. Test zero forcing and material interfaces.
+2. Check the transferred field and integral balance across physics. Include
+   a scaling test and reject missing dependencies.
+3. Compare three meshes for healthy and defective cases. Track the quantity
+   of interest separately from the algebraic residual.
+4. Disable the new physics and rerun earlier tests. Verify output fields and
+   replay commands. Preserve a failing example as a test whenever a bug is fixed.
+5. Compare with independent measurements before using predictions for design.
+
+Run python validation/test_thermal.py -v for the heat tests. For a slab
+of thickness L, rise at height z is q z (2L − z)/(2k). The suite checks
+convergence to this profile, a two-layer interface, zero heating, heat
+removed versus IV, fourfold rise at double current, unchanged DC potential,
+and less than 1% change in peak rise between the two finest via meshes.
+Run one case with python validation/test_thermal.py Heat.test_interface.
