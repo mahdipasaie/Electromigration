@@ -30,6 +30,10 @@ def solve(c, physics, xy, cu, gap, backend):
             sigma = SIGMA / factor
         sol = electrical.solve(c, xy, cu, backend, physics.joule, sigma)
         source = electrical.heat_source(sol[3], sigma) if physics.joule else None
+        # Solve for cycle-average current. For rectangular pulses <I²>=<I>²/duty.
+        if physics.joule and c.duty != 1:
+            source /= c.duty
+            sol[-1]["power_uW"] /= c.duty
         heat = None
         if physics.thermal:
             heat = thermal.solve(c, xy, cu, gap, source, sol[-1]["power_uW"])

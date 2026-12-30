@@ -27,6 +27,12 @@ class Config:
     charge: float = -5
     duration: float = 10000
     steps: int = 20
+    duty: float = 1.0
+    atomic_volume: float = 1.18e-29
+    heat_transport: float = 0.1
+    nucleation: float = 0.001
+    growth_time: float = 1000
+    failure_fraction: float = 0.1
     stress_free: float = 293.15
     young_cu: float = 121e9
     young_gap: float = 70e9
@@ -40,6 +46,16 @@ class Config:
         return ((self.length - self.pitch) / 2, (self.length + self.pitch) / 2)
 
     def check(self):
+        if not (
+            0 < self.duty <= 1
+            and self.atomic_volume > 0
+            and 0 <= self.nucleation < 1
+            and self.growth_time > 0
+            and self.failure_fraction > 0
+        ):
+            raise ValueError(
+                "Check duty (0,1], positive atomic volume, growth time and failure fraction, and nucleation in [0,1)"
+            )
         if min(self.diffusivity, self.duration, self.steps) <= 0 or not isinstance(
             self.steps, int
         ):
@@ -93,8 +109,20 @@ class Physics:
     electromigration: bool = False
     mechanics: bool = False
     expansion: bool = False
+    stress_migration: bool = False
+    thermomigration: bool = False
+    voids: bool = False
+    failure: bool = False
 
     def check(self):
+        if self.stress_migration and not (self.expansion and self.diffusion):
+            raise ValueError("--stress_migration requires --expansion and --diffusion")
+        if self.thermomigration and not (self.thermal and self.diffusion):
+            raise ValueError("--thermomigration requires --thermal and --diffusion")
+        if self.voids and not self.diffusion:
+            raise ValueError("--voids requires --diffusion")
+        if self.failure and not (self.voids and self.electrical):
+            raise ValueError("--failure requires --voids and --electrical")
         if self.electromigration and not self.diffusion:
             raise ValueError("--electromigration requires --diffusion")
         if self.electromigration and not self.electrical:

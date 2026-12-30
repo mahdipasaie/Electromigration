@@ -62,7 +62,7 @@ The bottom face is fixed at --sink (K). All other exposed faces, including
 the cavity, are adiabatic. Copper and dielectric share interface nodes.
 Use --k_cu and --k_gap in W/(m K), default 400 and 1.4. The latter is an
 illustrative oxide-like dielectric. Thermal FEM uses SciPy for either DC
-backend. There is no temperature feedback, transient response or damage.
+backend. Temperature feedback and transport are separate options below.
 See temperature.png and thermal.vtu in each thermal run.
 
 ### Reference geometry
@@ -156,14 +156,13 @@ The normalized density c = C/C₀ starts at 1. Solve ∂c/∂t = −div F with
 F = −D grad c + c D Z* e E/(kB T), E = −grad V. A negative --charge
 drives atoms against the electric field. See [Cu interconnect transport
 model](https://doi.org/10.1149/2.0171501jss). The temperature is the
-steady element mean or --sink if heat conduction is disabled. No stress
-or temperature-gradient driving force is included.
+steady element mean or --sink if heat conduction is disabled. Stress and temperature-gradient forces are optional.
 
 The defaults --diffusivity 1e-16 (m²/s), --charge -5, --duration 10000 (s)
 and --steps 20 are numerical examples. Calibrate D and Z* for the relevant
 path and temperature before interpreting times. All copper surfaces block
 atoms, including electrical contacts, so extrema may occur at the terminals.
-Geometry stays fixed. Concentration changes do not create voids or affect DC.
+The geometry stays fixed. Optional porosity analysis follows below.
 
 SciPy uses lumped linear triangles and backward Euler. Runs reject element
 Péclet numbers above 2, negative concentrations and relative mass errors
@@ -171,3 +170,56 @@ above 1e-8. Refine space and time separately before interpreting minima.
 See transport.png and transport.vtu for final relative density and the
 element flux divided by C₀. summary.json records extrema and mass error
 at each time step.
+
+## Combined transport and damage screening
+
+```sh
+python main.py --radius 1.3 --thermal --feedback --mechanics --expansion \
+  --diffusion --electromigration --stress_migration --thermomigration \
+  --voids --failure
+```
+
+Every additional process defaults to off. Remove any force flag to isolate
+its contribution. Removing a prerequisite also requires disabling its dependents.
+
+| Option | Requires | Effect |
+|---|---|---|
+| --stress_migration | expansion and diffusion | Drives atoms toward tension for positive atomic volume |
+| --thermomigration | thermal and diffusion | Positive heat of transport drives atoms toward cooler regions |
+| --voids | diffusion | Estimates irreversible new porosity on copper triangles |
+| --failure | voids and electrical | Recomputes resistance with damage and reports the first sampled threshold crossing |
+
+Following the [migration flux formulation](https://www.ifte.de/mitarbeiter/rothe/SBCCI_2022_rothe.pdf),
+the extra drift velocities are D Ω grad(σh)/(kB T) and −D Q* grad(T)/(kB T²).
+Hydrostatic stress is tension positive. Recover nodal stresses by area averaging
+copper elements only before differentiation. --atomic_volume is in m³ and
+--heat_transport is in eV. Check mesh sensitivity near interfaces.
+The default Ω = 1.18e-29 m³ and Q* = 0.1 eV are illustrative inputs.
+
+For fast, unipolar rectangular pulses use --duty 0.5 for 50% duty.
+The default 1 means DC. --current is always the mean in amperes.
+The on-current is mean/duty. With fixed conductivity, mean Joule power
+scales as 1/duty. Voltage, current density and electron drift are cycle
+averages. Heat and stress use mean heating. This approximation assumes
+negligible temperature ripple and cannot resolve individual pulses.
+
+### Interpreting the damage estimate
+
+This phenomenological screening model has no experimental calibration.
+Each step sets a target porosity to max(0, 1 − mean(c) − nucleation).
+New porosity starts at zero and relaxes upward toward this target by
+1 − exp(−dt/growth_time). Defaults are --nucleation 0.001 and
+--growth_time 1000 seconds. No healing is allowed. The porosity is a
+diagnostic derived from depletion, with no second removal of atoms.
+The original cavity is excluded from the reported new volume.
+
+With --failure, a separate SciPy DC solve at each step uses conductivity
+scaled by max(1 − porosity, 1e-6). The threshold is relative to undamaged
+resistance at the same initial defect and temperature. --failure_fraction
+0.1 means a 10% increase. The reported time has one-step resolution.
+An unreached threshold has null time. No extrapolation is performed.
+
+Inspect damage.png, damage.vtu and damage.csv. The original fields remain
+fixed during transport. There is no moving cavity boundary, stress feedback
+from redistribution, or calibrated service lifetime. Contact depletion
+can dominate this global criterion. Inspect both via minima separately.

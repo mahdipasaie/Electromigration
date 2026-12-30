@@ -74,3 +74,9 @@ under refinement and the zero-flux exponential steady profile for both
 drift directions. Uniform density must stay uniform with zero drift.
 Also check the coupled via with reversed charge, mass conservation and
 independent time-step refinement before interpreting depletion.
+
+Run python validation/test_damage.py -v for stress recovery, signed thermal
+and stress drift, superposition, pulse heating, irreversible porosity and
+the resistance ratio 1/(1−p) for spatially uniform porosity p. Tests cover
+both reached and unreached thresholds. These checks do not calibrate the
+porosity law or establish a physical failure criterion.

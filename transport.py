@@ -8,7 +8,7 @@ from fem import gradients
 from materials import UM
 
 
-def integrate(points, tri, depth, D, velocity, duration, steps, initial):
+def integrate(points, tri, depth, D, velocity, duration, steps, initial, observer=None):
     """Lumped P1 backward Euler. Velocity is elementwise in m/s."""
     grad, area = gradients(points, tri)
     volume = area * depth * UM
@@ -53,6 +53,8 @@ def integrate(points, tri, depth, D, velocity, duration, steps, initial):
                 maximum=float(density.max()),
             )
         )
+        if observer is not None:
+            observer(density, history[-1])
     flux = (
         -D * np.einsum("ni,nij->nj", density[tri], grad)
         + velocity * density[tri].mean(axis=1)[:, None]
@@ -60,18 +62,36 @@ def integrate(points, tri, depth, D, velocity, duration, steps, initial):
     return density, flux, history, float(pe)
 
 
-def solve(c, sol, cu, rise, em):
-    points, tri, v, _, _ = sol
-    velocity = np.zeros((len(tri), 2))
+def drift_velocity(c, points, tri, v, em, temperature, hydro=None, thermo=False):
+    grad, area = gradients(points, tri)
+
+    def gradient(nodal):
+        return np.einsum("ni,nij->nj", nodal[tri], grad)
+
+    temp = temperature[tri].mean(axis=1)[:, None]
+    if np.any(temp <= 0):
+        raise ValueError("Transport requires positive absolute temperature")
+    force = np.zeros((len(tri), 2))
     if em:
-        grad, _ = gradients(points, tri)
-        field = -np.einsum("ni,nij->nj", v[tri], grad)
-        temp = np.full(len(tri), c.sink, dtype=float)
-        if rise is not None:
-            temp += rise[cu].mean(axis=1)
-        velocity = field * (
-            c.diffusivity * c.charge * elementary_charge / (Boltzmann * temp[:, None])
-        )
+        force -= c.charge * elementary_charge * gradient(v)
+    if thermo:
+        force -= c.heat_transport * elementary_charge * gradient(temperature) / temp
+    if hydro is not None:
+        # Area-weighted recovery on copper only. Positive stress denotes tension.
+        def lump(values):
+            return np.bincount(tri.ravel(), weights=np.repeat(values, 3))
+
+        recovered = lump(area * hydro) / lump(area)
+        force += c.atomic_volume * gradient(recovered)
+    return c.diffusivity * force / (Boltzmann * temp)
+
+
+def solve(c, sol, cu, rise, em, hydro=None, thermo=False, observer=None):
+    points, tri, v, _, _ = sol
+    temperature = np.full(len(points), c.sink, dtype=float)
+    if rise is not None:
+        temperature += rise[np.unique(cu)]
+    velocity = drift_velocity(c, points, tri, v, em, temperature, hydro, thermo)
     density, flux, history, pe = integrate(
         points,
         tri,
@@ -81,6 +101,7 @@ def solve(c, sol, cu, rise, em):
         c.duration,
         c.steps,
         np.ones(len(points)),
+        observer,
     )
     stats = dict(
         transport_history=history,

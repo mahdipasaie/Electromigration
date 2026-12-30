@@ -14,6 +14,7 @@ from config import Config, Physics, TSV
 import electrothermal
 import mechanics
 import transport
+from damage import Porosity
 from postprocessing import concentration
 from postprocessing import stress_maps
 from postprocessing import temperature
@@ -63,7 +64,8 @@ with a uniform out-of-plane depth of {c.depth:g} µm.
         text += f"""
 ## DC results
 
-A fixed {c.current * 1000:g} mA enters the top left and exits the bottom right.
+A mean current of {c.current * 1000:g} mA enters the top left and exits the bottom right.
+Duty fraction {c.duty:g}, on-current {c.current*1000/c.duty:g} mA. Fields are cycle averages.
 All other copper boundaries are insulating. Reference conductivity is {SIGMA:g} S/m at 293.15 K.
 
 | Quantity | Result |
@@ -79,7 +81,7 @@ All other copper boundaries are insulating. Reference conductivity is {SIGMA:g} 
 
 Enabled electrical checks passed. Maximum normalized error was {s["max_balance_error"]:.2e}
 (limit 1e-6). This checks consistency only. It does not measure discretization error.
-No degradation or lifetime prediction.
+Initial geometry. No calibrated lifetime prediction.
 """
     if s.get("feedback_history"):
         text += f"""
@@ -112,7 +114,9 @@ Normalized thermal error {s['thermal_error']:.2e}.
 
 Uniform initial density, all copper boundaries blocking. D = {c.diffusivity:g} m²/s,
 signed effective charge = {c.charge:g} e. Duration {c.duration:g} s over {c.steps} steps.
-Illustrative coefficients. No void evolution, stress migration or lifetime prediction.
+Illustrative coefficients. Fixed driving fields, no calibrated lifetime prediction.
+Heat of transport {c.heat_transport:g} eV, atomic volume {c.atomic_volume:g} m³.
+Only enabled forces contribute.
 
 Final C/C₀ range {s["min_relative_density"]:.9g} to {s["max_relative_density"]:.9g}.
 Minimum location (x,z) in µm: {s.get("minimum_location_um","uniform within tolerance")}.
@@ -121,6 +125,24 @@ Maximum relative mass error {s["transport_mass_error"]:.3g}.
 
 ![Density change](transport.png)
 """
+    if "new_void_volume_um3" in s:
+        text += f"""
+## Void evolution estimate
+
+Peak new porosity {100*s['peak_porosity']:.6g}%, additional void volume {s['new_void_volume_um3']:.6g} µm³.
+Fixed mesh with irreversible local damage. The existing cavity is excluded.
+The damage model does not update the driving fields. See damage.csv for time history.
+
+![Damage estimate](damage.png)
+"""
+        if s["physics"]["failure"]:
+            crossing = s["threshold_time_s"]
+            outcome = (
+                f"first reached at {crossing:g} s"
+                if crossing is not None
+                else f"not reached by {c.duration:g} s"
+            )
+            text += f"\nResistance increase {100*s['final_resistance_change']:.6g}%. The {100*c.failure_fraction:g}% threshold was {outcome}. This is an uncalibrated screening result.\n"
     if "mechanical_error" in s:
         text += f"""
 ## Plane strain (SciPy)
@@ -204,6 +226,7 @@ def run(
         "versions": versions(mode),
         "source_sha256": fingerprint.hexdigest(),
     }
+    sigma = None
     sol = None
     rise = None
     if physics.electrical:
@@ -245,10 +268,29 @@ def run(
 
             used, inverse = np.unique(cu.ravel(), return_inverse=True)
             domain = (xy[used], inverse.reshape(-1, 3), None, None, None)
+        observer = (
+            Porosity(c, xy, cu, domain, sigma, physics.failure)
+            if physics.voids
+            else None
+        )
+        hydro = (
+            fields_out["hydrostatic_Pa"][: len(cu)]
+            if physics.stress_migration
+            else None
+        )
         density, flux, stats = transport.solve(
-            c, domain, cu, rise, physics.electromigration
+            c,
+            domain,
+            cu,
+            rise,
+            physics.electromigration,
+            hydro,
+            physics.thermomigration,
+            observer,
         )
         s.update(stats)
+        if observer is not None:
+            s.update(observer.export(folder))
         concentration(folder, domain, density, flux)
     picture(folder / "preview.png", c, xy, cu, gap, sol)
     record(folder, c, s)
@@ -267,6 +309,12 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description="2D via pair, fixed total current")
     cli.add_argument("--preset", choices=["default", "tsv"], default="default")
     units = {
+        "duty": "rectangular pulse duty fraction, current is cycle average",
+        "atomic_volume": "atomic volume (m³)",
+        "heat_transport": "signed heat of transport (eV)",
+        "growth_time": "porosity relaxation time (s)",
+        "nucleation": "relative density deficit for nucleation",
+        "failure_fraction": "fractional resistance increase",
         "diffusivity": "constant atomic diffusivity (m²/s)",
         "charge": "signed effective charge number",
         "duration": "transport time (s)",
