@@ -23,7 +23,9 @@ def integrate(points, tri, depth, D, velocity, duration, steps, initial, observe
         / D
     )
     if not np.isfinite(pe) or pe > 2:
-        raise ValueError("Transport element Peclet number exceeds 2. Refine the mesh.")
+        raise ValueError(
+            f"Transport element Peclet number {pe:g} invalid or above 2. Refine the mesh."
+        )
     # Weak form: -grad(test) dot flux, no boundary exchange even at electrodes.
     drift = np.einsum("nij,nj->ni", grad, velocity)
     local = volume[:, None, None] * (
@@ -34,12 +36,19 @@ def integrate(points, tri, depth, D, velocity, duration, steps, initial, observe
         shape=(len(points),) * 2,
     ).tocsc()
     dt = duration / steps
-    factor = splu((diags(weights) + dt * A).tocsc())
+    system = (diags(weights) + dt * A).tocsc()
+    factor = splu(system)
     density = initial.copy()
     original = weights @ density
     history = []
     for i in range(1, steps + 1):
-        density = factor.solve(weights * density)
+        rhs = weights * density
+        density = factor.solve(rhs)
+        residual = float(
+            np.max(abs(system @ density - rhs)) / max(np.max(abs(rhs)), 1e-30)
+        )
+        if not np.isfinite(residual) or residual > 1e-8:
+            raise RuntimeError(f"Transport solve residual {residual:g} at step {i}")
         error = float(abs(weights @ density / original - 1))
         if not np.isfinite(density).all() or density.min() < 0 or error > 1e-8:
             raise RuntimeError(
@@ -49,6 +58,7 @@ def integrate(points, tri, depth, D, velocity, duration, steps, initial, observe
             dict(
                 time_s=i * dt,
                 mass_error=error,
+                solve_residual=residual,
                 minimum=float(density.min()),
                 maximum=float(density.max()),
             )
@@ -106,6 +116,7 @@ def solve(c, sol, cu, rise, em, hydro=None, thermo=False, observer=None):
     stats = dict(
         transport_history=history,
         transport_max_pe=pe,
+        transport_residual=max(r["solve_residual"] for r in history),
         transport_mass_error=max(r["mass_error"] for r in history),
         min_relative_density=float(density.min()),
         max_relative_density=float(density.max()),

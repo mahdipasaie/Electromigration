@@ -14,6 +14,7 @@ from config import Config, Physics, TSV
 import electrothermal
 import mechanics
 import transport
+import runlog
 from damage import Porosity
 from postprocessing import concentration
 from postprocessing import stress_maps
@@ -172,7 +173,7 @@ Corner peaks can depend on mesh size. See mechanics.vtu for element stresses.
 {s["command"]}
 ```
 
-See [summary.json](summary.json) for input values, software versions and source fingerprint.
+See [log.txt](log.txt) for solver diagnostics and [summary.json](summary.json) for input values, software versions and source fingerprint.
 """
     (folder / "report.md").write_text(text, encoding="utf-8")
 
@@ -185,10 +186,8 @@ def run(
     physics=Physics(),
     preset="default",
 ):
-    c.check()
     if mesh_only:
         physics = Physics(False, False, False)
-    physics.check()
     mesh_only = not (physics.electrical or physics.mechanics or physics.diffusion)
     mode = "mesh" if mesh_only else backend if physics.electrical else "scipy"
     now = datetime.now(timezone.utc)
@@ -197,7 +196,21 @@ def run(
     name = f"{now:%Y%m%dT%H%M%SZ}_p{c.pitch:g}_r{c.radius:g}_{mode}_"
     folder = Path(mkdtemp(prefix=name, dir=root))
     print("Output:", folder)
+    with runlog.run_log(folder) as log:
+        active = ", ".join(k for k, v in asdict(physics).items() if v) or "mesh only"
+        log(f"{now.isoformat()} | {mode} | {active}")
+        log(
+            f"Input | radius {c.radius:g} um | pitch {c.pitch:g} um | mesh {c.size:g} um | mean current {c.current:g} A"
+        )
+        c.check()
+        physics.check()
+        return _simulate(c, backend, physics, preset, mesh_only, mode, now, folder, log)
+
+
+def _simulate(c, backend, physics, preset, mesh_only, mode, now, folder, log):
+    log("Meshing | Gmsh")
     xy, cu, gap = generate(c, folder / "domain.msh")
+    log(f"Mesh | {len(xy)} nodes | {len(cu)} copper + {len(gap)} dielectric triangles")
     command = f"python main.py --preset {preset} " + (
         " ".join(f"--{k} {v}" for k, v in asdict(c).items())
     )
@@ -230,6 +243,7 @@ def run(
     sol = None
     rise = None
     if physics.electrical:
+        log("Solving | electrical" + (" and steady heat" if physics.thermal else ""))
         try:
             sol, source, heat, sigma, history = electrothermal.solve(
                 c, physics, xy, cu, gap, backend
@@ -256,12 +270,14 @@ def run(
             )
             temperature(folder, c, xy, cells, rise, q)
     if physics.mechanics:
+        log("Solving | plane strain")
         cells, u, fields_out, stats = mechanics.solve(
             c, xy, cu, gap, rise if physics.expansion else None
         )
         s.update(stats)
         stress_maps(folder, xy, cells, u, fields_out)
     if physics.diffusion:
+        log("Solving | transient transport, backward Euler")
         domain = sol
         if domain is None:
             import numpy as np
@@ -292,6 +308,7 @@ def run(
         if observer is not None:
             s.update(observer.export(folder))
         concentration(folder, domain, density, flux)
+    runlog.summary(log, c, s)
     picture(folder / "preview.png", c, xy, cu, gap, sol)
     record(folder, c, s)
     report = (folder / "report.md").read_text(encoding="utf-8")

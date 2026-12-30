@@ -80,3 +80,52 @@ and stress drift, superposition, pulse heating, irreversible porosity and
 the resistance ratio 1/(1−p) for spatially uniform porosity p. Tests cover
 both reached and unreached thresholds. These checks do not calibrate the
 porosity law or establish a physical failure criterion.
+
+## Weak forms and run diagnostics
+
+Run `python validation/test_audit.py -v`. A mixed-orientation patch reconstructs
+gradients by inverting the affine interpolation matrix independently of the
+production routine. It checks the following discrete balances against test
+functions that vanish on the prescribed degrees of freedom. Integrals include
+the uniform model depth. Natural boundary terms vanish on insulated, free or
+blocking faces.
+
+- **Charge** — $\int \sigma \nabla V\cdot\nabla w=0$. Scale the unit-drop
+  solution to the requested mean current. For rectangular pulses the mean
+  heating equals mean current times mean voltage divided by the duty fraction.
+- **Heat** — $\int k\nabla T\cdot\nabla w=\int q w$ with a fixed bottom temperature.
+- **Mechanics** — $\int \epsilon(w):\sigma=0$ with
+  $\sigma=\mathbb C:(\epsilon(u)-\alpha_T(T-T_0)I)$.
+  Plane strain sets total out-of-plane strain to zero. Thermal strain remains
+  three-dimensional. Cell-mean temperature gives the exact linear element load.
+- **Transport** — $w^T M_L(c^{n+1}-c^n)/\Delta t=\int \nabla w\cdot F^{n+1}$
+  with lumped mass and $F=-D\nabla c+c v$. The drift velocity is constant per
+  cell. Testing with one explains conservation of the lumped total density.
+
+The feedback iteration and irreversible porosity law are algebraic updates.
+Their separate checks cover fixed-point consistency and the prescribed damage
+law. These tests cannot validate the physical material inputs.
+
+Each `log.txt` includes elapsed seconds and enabled checks. The electrical,
+thermal and mechanical normalized errors have a 1e-6 limit. Transport checks
+nonnegative density, relative mass error and the infinity norm of the linear
+residual divided by the RHS infinity norm (both errors limited to 1e-8).
+The element Péclet limit is a drift-resolution screen. Passing it does not
+guarantee monotonicity or spatial accuracy.
+
+### Refinement example
+
+SciPy, 1.3 µm cavity, 10 mA, 10,000 s, all optional physics enabled.
+Depletion is one minus the minimum normalized density in the right via.
+
+| Mesh size (µm) | Steps | Initial R (mΩ) | Right depletion (ppm) | Resistance increase (%) |
+|---:|---:|---:|---:|---:|
+| 0.62 | 20 | 56.23204 | 3.213 | 0.007413 |
+| 0.42 | 20 | 56.27797 | 3.483 | 0.007479 |
+| 0.30 | 20 | 56.30443 | 3.887 | 0.007501 |
+| 0.42 | 40 | 56.27797 | 3.488 | 0.007407 |
+| 0.42 | 80 | 56.27797 | 3.491 | 0.007367 |
+
+Vary `--size` and `--steps` separately in the combined example in MODEL.md.
+Peak right-via depletion remains mesh sensitive. Check stress recovery near
+corners and contact conditions before using this local quantity for design.
