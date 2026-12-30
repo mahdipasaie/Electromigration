@@ -12,6 +12,8 @@ from tempfile import mkdtemp
 
 from config import Config, Physics, TSV
 import electrothermal
+import mechanics
+from postprocessing import stress_maps
 from postprocessing import temperature
 
 from materials import SIGMA
@@ -55,7 +57,7 @@ with a uniform out-of-plane depth of {c.depth:g} µm.
         )
         + "\n"
     )
-    if s["backend"] != "mesh":
+    if s["physics"]["electrical"]:
         text += f"""
 ## DC results
 
@@ -102,6 +104,26 @@ Normalized thermal error {s['thermal_error']:.2e}.
 ![Temperature rise](temperature.png)
 
 """
+    if "mechanical_error" in s:
+        text += f"""
+## Plane strain (SciPy)
+
+Bottom supported vertically and lower left fixed horizontally. Other faces traction free.
+Perfect bonding. Stress-free reference {c.stress_free:g} K.
+{"Local temperature drives thermal strain." if s["physics"]["expansion"] else "Expansion off. No applied load, so zero stress is expected."}
+
+| Quantity | Result |
+|---|---:|
+| Maximum displacement | {s["max_displacement_m"]*1e9:.6g} nm |
+| Area-average copper von Mises stress | {s["cu_mean_vm_Pa"]:.6g} Pa |
+| Maximum copper von Mises stress | {s["cu_max_vm_Pa"]:.6g} Pa |
+| Copper hydrostatic stress (tension positive) | {s["cu_min_hydro_Pa"]:.6g} to {s["cu_max_hydro_Pa"]:.6g} Pa |
+| Relative equilibrium residual | {s["mechanical_error"]:.3g} |
+
+Corner peaks can depend on mesh size. See mechanics.vtu for element stresses.
+
+![Mechanical fields](mechanics.png)
+"""
     text += f"""
 ![Simulation output](preview.png)
 
@@ -128,8 +150,8 @@ def run(
     if mesh_only:
         physics = Physics(False, False, False)
     physics.check()
-    mesh_only = not physics.electrical
-    mode = "mesh" if mesh_only else backend
+    mesh_only = not (physics.electrical or physics.mechanics)
+    mode = "mesh" if mesh_only else backend if physics.electrical else "scipy"
     now = datetime.now(timezone.utc)
     root = Path(output) if output else ROOT / "results"
     root.mkdir(exist_ok=True, parents=True)
@@ -155,7 +177,7 @@ def run(
         "parameters": asdict(c),
         "physics": asdict(physics),
         "preset": preset,
-        "units": "geometry in micrometres, current in amperes, k in W/(m K), sink in K",
+        "units": "geometry in micrometres, current in amperes, k in W/(m K), sink and stress_free in K, young in Pa, cte in 1/K",
         "conductivity_S_m": SIGMA,
         "nodes": len(xy),
         "copper": len(cu),
@@ -166,7 +188,8 @@ def run(
         "source_sha256": fingerprint.hexdigest(),
     }
     sol = None
-    if not mesh_only:
+    rise = None
+    if physics.electrical:
         try:
             sol, source, heat, sigma, history = electrothermal.solve(
                 c, physics, xy, cu, gap, backend
@@ -192,9 +215,16 @@ def run(
                 thermal_bc="bottom fixed at sink, other boundaries insulated",
             )
             temperature(folder, c, xy, cells, rise, q)
+    if physics.mechanics:
+        cells, u, fields_out, stats = mechanics.solve(
+            c, xy, cu, gap, rise if physics.expansion else None
+        )
+        s.update(stats)
+        stress_maps(folder, xy, cells, u, fields_out)
     picture(folder / "preview.png", c, xy, cu, gap, sol)
     record(folder, c, s)
-    print((folder / "report.md").read_text(encoding="utf-8").split("![")[0])
+    report = (folder / "report.md").read_text(encoding="utf-8")
+    print("\n".join(line for line in report.split("## Reproduce")[0].splitlines() if not line.startswith("![")))
     return s
 
 
@@ -202,6 +232,10 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description="2D via pair, fixed total current")
     cli.add_argument("--preset", choices=["default", "tsv"], default="default")
     units = {
+        "stress_free": "stress-free temperature (K)",
+        **{f"young_{m}": "Young modulus (Pa)" for m in ("cu", "gap")},
+        **{f"nu_{m}": "Poisson ratio" for m in ("cu", "gap")},
+        **{f"cte_{m}": "thermal expansion coefficient (1/K)" for m in ("cu", "gap")},
         "alpha": "resistivity coefficient in 1/K",
         "tolerance": "absolute residual in K",
         "iterations": "maximum feedback solves",

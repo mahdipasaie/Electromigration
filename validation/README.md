@@ -57,3 +57,14 @@ Run python validation/test_feedback.py --fenicsx -v to test the zero-coefficient
 limit, local conductivity and heating laws, heat balance, relaxation independence,
 failure handling and cross-backend agreement. Omit --fenicsx for SciPy only.
 The elevated current is a numerical test input, not an operating recommendation.
+
+## Thermomechanical checks
+
+Run python validation/test_mechanics.py -v. For a uniform free thermal strain e,
+in-plane expansion under plane strain is (1+ν)e and the out-of-plane stress is
+−Ee. Full restraint gives equal normal stresses −Ee/(1−2ν) and zero von Mises.
+Checks include zero applied load, linear scaling, unchanged upstream solutions,
+field export and less than 2% change in area-average copper von Mises stress
+between the two finest meshes for both geometries. These benchmarks test
+numerical implementation. Actual support conditions and stress-free temperature
+require independent validation.

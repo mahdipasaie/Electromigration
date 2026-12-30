@@ -3,8 +3,7 @@ from scipy.sparse import coo_matrix
 from materials import UM
 
 
-def assemble(points, tri, depth, coefficient):
-    """P1 diffusion matrix for coordinates and thickness in micrometres."""
+def gradients(points, tri):
     p = points[tri] * UM
     x, z = p[:, :, 0], p[:, :, 1]
     dx = np.roll(x, -1, axis=1) - np.roll(x, 1, axis=1)
@@ -14,6 +13,12 @@ def assemble(points, tri, depth, coefficient):
         raise ValueError("Degenerate triangle")
     grad = np.stack((dz, -dx), axis=2) / det[:, None, None]
     area = abs(det) / 2
+    return grad, area
+
+
+def assemble(points, tri, depth, coefficient):
+    """P1 diffusion matrix for coordinates and thickness in micrometres."""
+    grad, area = gradients(points, tri)
     local = (
         np.asarray(coefficient)[..., None, None]
         * depth

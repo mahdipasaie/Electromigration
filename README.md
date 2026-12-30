@@ -106,3 +106,39 @@ The limit is --iterations 40. An invalid resistivity or exhausted limit stops
 the run with failure.json. Check summary.json for the iteration history and
 copper.vtu for conductivity. Compare resistance, peak rise and branch currents
 at identical inputs with and without feedback before deciding to omit it.
+
+## Plane-strain mechanics
+
+```sh
+python main.py --thermal --mechanics --expansion --radius 1.3
+python main.py --thermal --feedback --mechanics --expansion --radius 1.3
+python main.py --thermal --mechanics --no-expansion
+python validation/test_mechanics.py -v
+```
+
+Both --mechanics and --expansion default to off. Expansion requires thermal
+and mechanical solves. Without expansion there is no applied mechanical load,
+so the expected displacement and stress are zero. Mechanics does not feed
+back into the geometry, conductivity or heat equation.
+
+SciPy solves linear elastic equilibrium on bonded copper and dielectric
+triangles. Out-of-plane strain is zero. The bottom can slide horizontally,
+except at the lower left corner. Other faces and the hole are traction free.
+Free thermal strain is CTE × (element mean temperature − --stress_free),
+with a separate stress-free reference of 293.15 K. Changing --sink alone
+therefore imposes a temperature offset relative to this reference.
+
+| Material | Young modulus (Pa) | Poisson ratio | CTE (1/K) |
+|---|---:|---:|---:|
+| Cu | 121e9 | 0.34 | 17.3e-6 |
+| SiO₂-like gap | 70e9 | 0.16 | 0.6e-6 |
+
+Constant reference values adapted from [TSV material properties table](https://doi.org/10.35848/1347-4065/ab85aa).
+Override with --young_cu, --nu_cu, --cte_cu and corresponding _gap flags.
+The model omits plasticity, fabrication residual stress and damage.
+
+See mechanics.png for displacement magnitude and stress maps. In mechanics.vtu,
+the first two coordinates and displacement components are x and z.
+Cell stresses include out-of-plane yy. Hydrostatic stress is the mean of all
+three normal stresses, positive in tension. Use area averages for mesh studies.
+Corner stress peaks are mesh dependent and do not establish failure limits.

@@ -23,12 +23,25 @@ class Config:
     relaxation: float = 0.7
     tolerance: float = 1e-7
     iterations: int = 40
+    stress_free: float = 293.15
+    young_cu: float = 121e9
+    young_gap: float = 70e9
+    nu_cu: float = 0.34
+    nu_gap: float = 0.16
+    cte_cu: float = 17.3e-6
+    cte_gap: float = 0.6e-6
 
     @property
     def centres(self):
         return ((self.length - self.pitch) / 2, (self.length + self.pitch) / 2)
 
     def check(self):
+        if min(self.stress_free, self.young_cu, self.young_gap) <= 0 or not all(
+            -1 < n < 0.5 for n in (self.nu_cu, self.nu_gap)
+        ):
+            raise ValueError(
+                "Require positive reference K, positive moduli and -1 < Poisson ratio < 0.5"
+            )
         if not (
             0 < self.relaxation <= 1
             and self.tolerance > 0
@@ -66,8 +79,12 @@ class Physics:
     joule: bool = True
     thermal: bool = False
     feedback: bool = False
+    mechanics: bool = False
+    expansion: bool = False
 
     def check(self):
+        if self.expansion and not (self.mechanics and self.thermal):
+            raise ValueError("--expansion requires --mechanics and --thermal")
         if self.feedback and not self.thermal:
             raise ValueError("--feedback requires --thermal")
         if self.joule and not self.electrical:

@@ -113,3 +113,45 @@ def temperature(folder, c, xy, cells, rise, q):
     fig.colorbar(field, ax=ax, label="Temperature rise (mK)")
     fig.savefig(folder / "temperature.png", dpi=160)
     plt.close(fig)
+
+
+def stress_maps(folder, xy, cells, u, fields):
+    import meshio
+
+    # Match existing VTU convention: first two coordinates represent x and z.
+    meshio.write_points_cells(
+        folder / "mechanics.vtu",
+        np.column_stack((xy * UM, np.zeros(len(xy)))),
+        [("triangle", cells)],
+        point_data={"Displacement_m": np.column_stack((u, np.zeros(len(u))))},
+        cell_data={k: [v] for k, v in fields.items()},
+    )
+    fig, axes = plt.subplots(3, 1, figsize=(10, 12), layout="constrained")
+    for ax, title in zip(
+        axes,
+        [
+            "Displacement magnitude",
+            "von Mises stress",
+            "Hydrostatic stress (tension positive)",
+        ],
+    ):
+        ax.set(aspect="equal", xlabel="x (µm)", ylabel="z (µm)", title=title)
+    plot = axes[0].tripcolor(
+        *xy.T, cells, np.linalg.norm(u, axis=1) * 1e9, shading="gouraud", cmap="viridis"
+    )
+    fig.colorbar(plot, ax=axes[0], label="nm")
+    for ax, key in zip(axes[1:], ["von_Mises_Pa", "hydrostatic_Pa"]):
+        values = fields[key] / 1e6
+        limit = max(abs(values).max(), 1e-12)
+        signed = key == "hydrostatic_Pa"
+        plot = ax.tripcolor(
+            *xy.T,
+            cells,
+            facecolors=values,
+            cmap="RdBu_r" if signed else "magma",
+            vmin=-limit if signed else 0,
+            vmax=limit,
+        )
+        fig.colorbar(plot, ax=ax, label="MPa")
+    fig.savefig(folder / "mechanics.png", dpi=160)
+    plt.close(fig)
