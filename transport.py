@@ -1,0 +1,102 @@
+"""Transient normalized copper density with blocking boundaries and fixed geometry."""
+
+import numpy as np
+from scipy.constants import elementary_charge, Boltzmann
+from scipy.sparse import coo_matrix, diags
+from scipy.sparse.linalg import splu
+from fem import gradients
+from materials import UM
+
+
+def integrate(points, tri, depth, D, velocity, duration, steps, initial):
+    """Lumped P1 backward Euler. Velocity is elementwise in m/s."""
+    grad, area = gradients(points, tri)
+    volume = area * depth * UM
+    weights = np.bincount(
+        tri.ravel(), weights=np.repeat(volume / 3, 3), minlength=len(points)
+    )
+    edges = points[tri] - points[np.roll(tri, 1, axis=1)]
+    pe = np.max(
+        np.linalg.norm(edges, axis=2)
+        * UM
+        * np.linalg.norm(velocity, axis=1)[:, None]
+        / D
+    )
+    if not np.isfinite(pe) or pe > 2:
+        raise ValueError("Transport element Peclet number exceeds 2. Refine the mesh.")
+    # Weak form: -grad(test) dot flux, no boundary exchange even at electrodes.
+    drift = np.einsum("nij,nj->ni", grad, velocity)
+    local = volume[:, None, None] * (
+        D * (grad @ grad.transpose(0, 2, 1)) - drift[:, :, None] / 3
+    )
+    A = coo_matrix(
+        (local.ravel(), (tri.repeat(3, axis=1).ravel(), np.tile(tri, (1, 3)).ravel())),
+        shape=(len(points),) * 2,
+    ).tocsc()
+    dt = duration / steps
+    factor = splu((diags(weights) + dt * A).tocsc())
+    density = initial.copy()
+    original = weights @ density
+    history = []
+    for i in range(1, steps + 1):
+        density = factor.solve(weights * density)
+        error = float(abs(weights @ density / original - 1))
+        if not np.isfinite(density).all() or density.min() < 0 or error > 1e-8:
+            raise RuntimeError(
+                f"Invalid concentration or mass balance at transport step {i}"
+            )
+        history.append(
+            dict(
+                time_s=i * dt,
+                mass_error=error,
+                minimum=float(density.min()),
+                maximum=float(density.max()),
+            )
+        )
+    flux = (
+        -D * np.einsum("ni,nij->nj", density[tri], grad)
+        + velocity * density[tri].mean(axis=1)[:, None]
+    )
+    return density, flux, history, float(pe)
+
+
+def solve(c, sol, cu, rise, em):
+    points, tri, v, _, _ = sol
+    velocity = np.zeros((len(tri), 2))
+    if em:
+        grad, _ = gradients(points, tri)
+        field = -np.einsum("ni,nij->nj", v[tri], grad)
+        temp = np.full(len(tri), c.sink, dtype=float)
+        if rise is not None:
+            temp += rise[cu].mean(axis=1)
+        velocity = field * (
+            c.diffusivity * c.charge * elementary_charge / (Boltzmann * temp[:, None])
+        )
+    density, flux, history, pe = integrate(
+        points,
+        tri,
+        c.depth,
+        c.diffusivity,
+        velocity,
+        c.duration,
+        c.steps,
+        np.ones(len(points)),
+    )
+    stats = dict(
+        transport_history=history,
+        transport_max_pe=pe,
+        transport_mass_error=max(r["mass_error"] for r in history),
+        min_relative_density=float(density.min()),
+        max_relative_density=float(density.max()),
+        transport_bc="all copper boundaries blocking",
+    )
+    if np.ptp(density) > 1e-10:
+        stats["minimum_location_um"] = points[density.argmin()].tolist()
+    for label, x in zip(("left", "right"), c.centres):
+        inside = (
+            (abs(points[:, 0] - x) <= c.width / 2 + 1e-8)
+            & (points[:, 1] >= -1e-8)
+            & (points[:, 1] <= c.height + 1e-8)
+        )
+        stats[label + "_min_relative_density"] = float(density[inside].min())
+    return density, flux, stats

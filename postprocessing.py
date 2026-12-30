@@ -155,3 +155,39 @@ def stress_maps(folder, xy, cells, u, fields):
         fig.colorbar(plot, ax=ax, label="MPa")
     fig.savefig(folder / "mechanics.png", dpi=160)
     plt.close(fig)
+
+
+def concentration(folder, sol, density, flux):
+    import meshio
+
+    points, tri = sol[:2]
+    meshio.write_points_cells(
+        folder / "transport.vtu",
+        np.column_stack((points * UM, np.zeros(len(points)))),
+        [("triangle", tri)],
+        point_data={"Relative_density": density},
+        cell_data={
+            "Normalized_flux_m_s": [np.column_stack((flux, np.zeros(len(tri))))]
+        },
+    )
+    fig, ax = plt.subplots(figsize=(10, 5), layout="constrained")
+    change = 100 * (density - 1)
+    limit = max(1e-8, abs(change).max())
+    field = ax.tripcolor(
+        *points.T,
+        tri,
+        change,
+        shading="gouraud",
+        cmap="RdBu_r",
+        vmin=-limit,
+        vmax=limit,
+    )
+    ax.set(
+        aspect="equal",
+        xlabel="x (µm)",
+        ylabel="z (µm)",
+        title="Copper density change from initial state",
+    )
+    fig.colorbar(field, ax=ax, label="Change (%)")
+    fig.savefig(folder / "transport.png", dpi=160)
+    plt.close(fig)

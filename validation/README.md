@@ -68,3 +68,9 @@ field export and less than 2% change in area-average copper von Mises stress
 between the two finest meshes for both geometries. These benchmarks test
 numerical implementation. Actual support conditions and stress-free temperature
 require independent validation.
+
+Run python validation/test_transport.py -v for transient cosine decay
+under refinement and the zero-flux exponential steady profile for both
+drift directions. Uniform density must stay uniform with zero drift.
+Also check the coupled via with reversed charge, mass conservation and
+independent time-step refinement before interpreting depletion.

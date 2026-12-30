@@ -23,6 +23,10 @@ class Config:
     relaxation: float = 0.7
     tolerance: float = 1e-7
     iterations: int = 40
+    diffusivity: float = 1e-16
+    charge: float = -5
+    duration: float = 10000
+    steps: int = 20
     stress_free: float = 293.15
     young_cu: float = 121e9
     young_gap: float = 70e9
@@ -36,6 +40,12 @@ class Config:
         return ((self.length - self.pitch) / 2, (self.length + self.pitch) / 2)
 
     def check(self):
+        if min(self.diffusivity, self.duration, self.steps) <= 0 or not isinstance(
+            self.steps, int
+        ):
+            raise ValueError(
+                "Positive diffusivity, duration and integer steps required"
+            )
         if min(self.stress_free, self.young_cu, self.young_gap) <= 0 or not all(
             -1 < n < 0.5 for n in (self.nu_cu, self.nu_gap)
         ):
@@ -79,10 +89,16 @@ class Physics:
     joule: bool = True
     thermal: bool = False
     feedback: bool = False
+    diffusion: bool = False
+    electromigration: bool = False
     mechanics: bool = False
     expansion: bool = False
 
     def check(self):
+        if self.electromigration and not self.diffusion:
+            raise ValueError("--electromigration requires --diffusion")
+        if self.electromigration and not self.electrical:
+            raise ValueError("--electromigration requires electrical conduction")
         if self.expansion and not (self.mechanics and self.thermal):
             raise ValueError("--expansion requires --mechanics and --thermal")
         if self.feedback and not self.thermal:

@@ -13,6 +13,8 @@ from tempfile import mkdtemp
 from config import Config, Physics, TSV
 import electrothermal
 import mechanics
+import transport
+from postprocessing import concentration
 from postprocessing import stress_maps
 from postprocessing import temperature
 
@@ -104,6 +106,21 @@ Normalized thermal error {s['thermal_error']:.2e}.
 ![Temperature rise](temperature.png)
 
 """
+    if "transport_history" in s:
+        text += f"""
+## Transient atomic transport
+
+Uniform initial density, all copper boundaries blocking. D = {c.diffusivity:g} m²/s,
+signed effective charge = {c.charge:g} e. Duration {c.duration:g} s over {c.steps} steps.
+Illustrative coefficients. No void evolution, stress migration or lifetime prediction.
+
+Final C/C₀ range {s["min_relative_density"]:.9g} to {s["max_relative_density"]:.9g}.
+Minimum location (x,z) in µm: {s.get("minimum_location_um","uniform within tolerance")}.
+Left and right via minima {s["left_min_relative_density"]:.9g} and {s["right_min_relative_density"]:.9g}.
+Maximum relative mass error {s["transport_mass_error"]:.3g}.
+
+![Density change](transport.png)
+"""
     if "mechanical_error" in s:
         text += f"""
 ## Plane strain (SciPy)
@@ -150,7 +167,7 @@ def run(
     if mesh_only:
         physics = Physics(False, False, False)
     physics.check()
-    mesh_only = not (physics.electrical or physics.mechanics)
+    mesh_only = not (physics.electrical or physics.mechanics or physics.diffusion)
     mode = "mesh" if mesh_only else backend if physics.electrical else "scipy"
     now = datetime.now(timezone.utc)
     root = Path(output) if output else ROOT / "results"
@@ -221,10 +238,28 @@ def run(
         )
         s.update(stats)
         stress_maps(folder, xy, cells, u, fields_out)
+    if physics.diffusion:
+        domain = sol
+        if domain is None:
+            import numpy as np
+
+            used, inverse = np.unique(cu.ravel(), return_inverse=True)
+            domain = (xy[used], inverse.reshape(-1, 3), None, None, None)
+        density, flux, stats = transport.solve(
+            c, domain, cu, rise, physics.electromigration
+        )
+        s.update(stats)
+        concentration(folder, domain, density, flux)
     picture(folder / "preview.png", c, xy, cu, gap, sol)
     record(folder, c, s)
     report = (folder / "report.md").read_text(encoding="utf-8")
-    print("\n".join(line for line in report.split("## Reproduce")[0].splitlines() if not line.startswith("![")))
+    print(
+        "\n".join(
+            line
+            for line in report.split("## Reproduce")[0].splitlines()
+            if not line.startswith("![")
+        )
+    )
     return s
 
 
@@ -232,6 +267,10 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description="2D via pair, fixed total current")
     cli.add_argument("--preset", choices=["default", "tsv"], default="default")
     units = {
+        "diffusivity": "constant atomic diffusivity (m²/s)",
+        "charge": "signed effective charge number",
+        "duration": "transport time (s)",
+        "steps": "number of backward Euler steps",
         "stress_free": "stress-free temperature (K)",
         **{f"young_{m}": "Young modulus (Pa)" for m in ("cu", "gap")},
         **{f"nu_{m}": "Poisson ratio" for m in ("cu", "gap")},
@@ -248,7 +287,7 @@ if __name__ == "__main__":
     for f in fields(Config):
         cli.add_argument(
             "--" + f.name,
-            type=int if f.name == "iterations" else float,
+            type=int if f.name in ("iterations", "steps") else float,
             help=units.get(f.name, "µm"),
         )
     for f in fields(Physics):

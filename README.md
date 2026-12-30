@@ -142,3 +142,32 @@ the first two coordinates and displacement components are x and z.
 Cell stresses include out-of-plane yy. Hydrostatic stress is the mean of all
 three normal stresses, positive in tension. Use area averages for mesh studies.
 Corner stress peaks are mesh dependent and do not establish failure limits.
+
+## Transient atomic transport
+
+```sh
+python main.py --diffusion --no-electrical --no-joule
+python main.py --radius 1.3 --thermal --diffusion --electromigration
+python validation/test_transport.py -v
+```
+
+Both switches default to off. Electromigration needs diffusion and DC.
+The normalized density c = C/C₀ starts at 1. Solve ∂c/∂t = −div F with
+F = −D grad c + c D Z* e E/(kB T), E = −grad V. A negative --charge
+drives atoms against the electric field. See [Cu interconnect transport
+model](https://doi.org/10.1149/2.0171501jss). The temperature is the
+steady element mean or --sink if heat conduction is disabled. No stress
+or temperature-gradient driving force is included.
+
+The defaults --diffusivity 1e-16 (m²/s), --charge -5, --duration 10000 (s)
+and --steps 20 are numerical examples. Calibrate D and Z* for the relevant
+path and temperature before interpreting times. All copper surfaces block
+atoms, including electrical contacts, so extrema may occur at the terminals.
+Geometry stays fixed. Concentration changes do not create voids or affect DC.
+
+SciPy uses lumped linear triangles and backward Euler. Runs reject element
+Péclet numbers above 2, negative concentrations and relative mass errors
+above 1e-8. Refine space and time separately before interpreting minima.
+See transport.png and transport.vtu for final relative density and the
+element flux divided by C₀. summary.json records extrema and mass error
+at each time step.
