@@ -1,0 +1,52 @@
+from pathlib import Path
+import numpy as np
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+from matplotlib.collections import PolyCollection
+from materials import UM, SIGMA
+
+def picture(path,c,xy,cu,gap,solution):
+    fig,axes = plt.subplots(2,1,figsize=(10,9),layout='constrained')
+    def frame(ax):
+        ax.set_aspect('equal')
+        ax.set(xlim=(0,c.length),ylim=(-c.rail,c.height+c.rail),
+               xlabel='x (µm)',ylabel='z (µm)')
+        ax.tick_params(labelsize=9)
+    for ax in axes:
+        frame(ax)
+    ax=axes[0]
+    for group,color in [(gap,'#dae5ed'),(cu,'#edac74')]:
+        ax.add_collection(PolyCollection(xy[group],facecolors=color,
+                          edgecolors='#29394780',linewidths=.18))
+    ax.set_title(f'Copper and dielectric   /   {len(cu)+len(gap):,} triangles',loc='left')
+    ax=axes[1]
+    if solution is None:
+        ax.triplot(*xy.T,cu,lw=.38,color='#98502e')
+        ax.triplot(*xy.T,gap,lw=.3,color='#5d7694')
+        ax.set_xlim(c.centres[0]-3,c.centres[0]+3)
+        ax.set_ylim(c.height/2-2,c.height/2+2)
+        ax.set_title('Left via mesh detail',loc='left')
+    else:
+        p,t,v,j,s=solution
+        ax.set_facecolor('#e5edf3')
+        mag=np.linalg.norm(j,axis=1)/1e9
+        colors=ax.tripcolor(*p.T,t,facecolors=mag,cmap='inferno',
+                            vmin=0,vmax=1.6*c.current/(c.depth*c.rail*UM**2)/1e9)
+        fig.colorbar(colors,ax=ax,shrink=.75,label='Current density (GA/m²)',extend='max')
+        ax.set_title('Inlet at upper left   /   Outlet at lower right',loc='left')
+        for key,x in zip(['left_percent','right_percent'],c.centres):
+            ax.text(x,c.height*.77,f'{s[key]:.2f}%',color='white',ha='center',
+                    bbox=dict(fc='#162539',ec='none',pad=4))
+    fig.suptitle(f'Two copper vias    |    Pitch {c.pitch:g} µm    |    Void radius {c.radius:g} µm',
+                 fontsize=16,weight='bold',color='#19314a')
+    fig.savefig(path,dpi=165)
+    plt.close(fig)
+
+def export(path,solution):
+    import meshio
+    p,t,v,j,_=solution
+    meshio.write_points_cells(path,np.column_stack((p*UM,np.zeros(len(p)))),
+        [('triangle',t)],point_data={'Voltage_V':v},
+        cell_data={'J_A_per_m2':[np.column_stack((j,np.zeros(len(j))))],
+                   'Joule_W_per_m3':[(j*j).sum(axis=1)/SIGMA]})
