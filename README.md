@@ -82,3 +82,27 @@ Run both checks after changes. Omit --fenicsx if DOLFINx is unavailable.
 python validation/check.py --fenicsx
 python validation/test_thermal.py -v
 ```
+
+## Optional electrothermal feedback
+
+```sh
+python main.py --radius 1.3 --thermal --no-feedback
+python main.py --radius 1.3 --thermal --feedback
+python validation/test_feedback.py --fenicsx -v
+```
+
+Feedback is off by default. One-way heating uses constant copper conductivity
+even when the sink changes. With feedback, the electrical solver uses
+σ = σ₀ / [1 + α(T − 293.15 K)] at each copper triangle's mean temperature.
+The default --alpha 0.00393 K⁻¹ is a bulk copper approximation
+([NBS Copper Wire Tables](https://nvlpubs.nist.gov/nistpubs/Legacy/circ/nbscircular31e2.pdf#page=40)).
+Reassess this linear law for large temperature excursions or different films.
+
+Starting at the sink temperature, each iteration recomputes voltage at fixed
+total current, local Joule heating and steady temperature. The maximum absolute
+temperature difference **before** damping must be within --tolerance 1e-7 K.
+Update the temperature by --relaxation 0.7 times this difference field.
+The limit is --iterations 40. An invalid resistivity or exhausted limit stops
+the run with failure.json. Check summary.json for the iteration history and
+copper.vtu for conductivity. Compare resistance, peak rise and branch currents
+at identical inputs with and without feedback before deciding to omit it.

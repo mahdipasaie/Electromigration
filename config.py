@@ -19,12 +19,26 @@ class Config:
     k_cu: float = 400.0
     k_gap: float = 1.4
     sink: float = 293.15
+    alpha: float = 0.00393
+    relaxation: float = 0.7
+    tolerance: float = 1e-7
+    iterations: int = 40
 
     @property
     def centres(self):
         return ((self.length - self.pitch) / 2, (self.length + self.pitch) / 2)
 
     def check(self):
+        if not (
+            0 < self.relaxation <= 1
+            and self.tolerance > 0
+            and self.alpha >= 0
+            and isinstance(self.iterations, int)
+            and self.iterations > 0
+        ):
+            raise ValueError(
+                "Require 0 < relaxation <= 1, positive tolerance and iteration count, and nonnegative alpha"
+            )
         if not (
             all(map(isfinite, astuple(self)))
             and self.width < self.pitch < self.length - self.width
@@ -51,8 +65,11 @@ class Physics:
     electrical: bool = True
     joule: bool = True
     thermal: bool = False
+    feedback: bool = False
 
     def check(self):
+        if self.feedback and not self.thermal:
+            raise ValueError("--feedback requires --thermal")
         if self.joule and not self.electrical:
             raise ValueError(
                 "Joule heating requires electrical conduction. Use --no-joule."

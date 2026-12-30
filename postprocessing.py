@@ -75,7 +75,7 @@ def picture(path, c, xy, cu, gap, solution):
     plt.close(fig)
 
 
-def export(path, solution, source=None):
+def export(path, solution, source=None, sigma=None):
     import meshio
 
     p, t, v, j, _ = solution
@@ -85,6 +85,7 @@ def export(path, solution, source=None):
         [("triangle", t)],
         point_data={"Voltage_V": v},
         cell_data={
+            **({"Conductivity_S_m": [sigma]} if sigma is not None else {}),
             "J_A_per_m2": [np.column_stack((j, np.zeros(len(j))))],
             **({"Joule_W_per_m3": [source]} if source is not None else {}),
         },

@@ -11,9 +11,9 @@ from pathlib import Path
 from tempfile import mkdtemp
 
 from config import Config, Physics, TSV
-import thermal
+import electrothermal
 from postprocessing import temperature
-from electrical import solve
+
 from materials import SIGMA
 from mesh import generate
 from postprocessing import export, picture
@@ -60,7 +60,7 @@ with a uniform out-of-plane depth of {c.depth:g} µm.
 ## DC results
 
 A fixed {c.current * 1000:g} mA enters the top left and exits the bottom right.
-All other copper boundaries are insulating. Conductivity is {SIGMA:g} S/m.
+All other copper boundaries are insulating. Reference conductivity is {SIGMA:g} S/m at 293.15 K.
 
 | Quantity | Result |
 |---|---:|
@@ -77,13 +77,23 @@ Enabled electrical checks passed. Maximum normalized error was {s["max_balance_e
 (limit 1e-6). This checks consistency only. It does not measure discretization error.
 No degradation or lifetime prediction.
 """
+    if s.get("feedback_history"):
+        text += f"""
+## Temperature feedback
+
+Linear copper resistivity with α = {c.alpha:g} K⁻¹. Conductivity spans
+{s['sigma_min']:.9g} to {s['sigma_max']:.9g} S/m.
+Converged in {len(s['feedback_history'])} iterations with relaxation {c.relaxation:g}.
+Maximum undamped temperature residual {s['feedback_history'][-1]['residual_K']:.3g} K
+(tolerance {c.tolerance:g} K). See summary.json for the iteration history.
+"""
     if "peak_K" in s:
         text += f"""
 ## Steady heat conduction (SciPy)
 
 Bottom held at {c.sink:g} K, all other surfaces including the cavity insulated.
 Copper and dielectric conductivities are {c.k_cu:g} and {c.k_gap:g} W/(m K).
-Perfect thermal contact. Electrical properties remain constant.
+Perfect thermal contact.
 
 Peak {s['peak_K']:.9g} K, rise {s['peak_rise_K']:.6g} K at (x, z) = {s['hotspot_um']} µm.
 Input {s['heat_in_W']:.6g} W, removed {s['heat_out_W']:.6g} W.
@@ -157,12 +167,25 @@ def run(
     }
     sol = None
     if not mesh_only:
-        sol = solve(c, xy, cu, backend, physics.joule)
+        try:
+            sol, source, heat, sigma, history = electrothermal.solve(
+                c, physics, xy, cu, gap, backend
+            )
+        except electrothermal.ConvergenceError as exc:
+            s.update(status="failed", error=str(exc), feedback_history=exc.history)
+            (folder / "failure.json").write_text(json.dumps(s, indent=2))
+            raise
         s.update(sol[-1])
-        source = (sol[3] ** 2).sum(axis=1) / SIGMA if physics.joule else None
-        export(folder / "copper.vtu", sol, source)
+        if physics.feedback:
+            s.update(
+                feedback_history=history,
+                sigma_min=float(sigma.min()),
+                sigma_max=float(sigma.max()),
+                reference_K=electrothermal.REFERENCE_K,
+            )
+        export(folder / "copper.vtu", sol, source, sigma if physics.feedback else None)
         if physics.thermal:
-            cells, rise, q, stats = thermal.solve(c, xy, cu, gap, source, s["power_uW"])
+            cells, rise, q, stats = heat
             s.update(
                 stats,
                 thermal_backend="scipy",
@@ -178,9 +201,22 @@ def run(
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description="2D via pair, fixed total current")
     cli.add_argument("--preset", choices=["default", "tsv"], default="default")
-    units = {"current": "A", "sink": "K", "k_cu": "W/(m K)", "k_gap": "W/(m K)"}
+    units = {
+        "alpha": "resistivity coefficient in 1/K",
+        "tolerance": "absolute residual in K",
+        "iterations": "maximum feedback solves",
+        "relaxation": "feedback damping factor (0,1]",
+        "current": "A",
+        "sink": "K",
+        "k_cu": "W/(m K)",
+        "k_gap": "W/(m K)",
+    }
     for f in fields(Config):
-        cli.add_argument("--" + f.name, type=float, help=units.get(f.name, "µm"))
+        cli.add_argument(
+            "--" + f.name,
+            type=int if f.name == "iterations" else float,
+            help=units.get(f.name, "µm"),
+        )
     for f in fields(Physics):
         cli.add_argument(
             "--" + f.name,
@@ -199,5 +235,5 @@ if __name__ == "__main__":
     base.update({k: v for k, v in args.items() if v is not None})
     try:
         run(Config(**base), backend, mesh_only, physics=physics, preset=preset)
-    except ValueError as exc:
+    except (ValueError, electrothermal.ConvergenceError) as exc:
         cli.error(str(exc))

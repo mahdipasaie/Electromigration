@@ -52,3 +52,8 @@ convergence to this profile, a two-layer interface, zero heating, heat
 removed versus IV, fourfold rise at double current, unchanged DC potential,
 and less than 1% change in peak rise between the two finest via meshes.
 Run one case with python validation/test_thermal.py Heat.test_interface.
+
+Run python validation/test_feedback.py --fenicsx -v to test the zero-coefficient
+limit, local conductivity and heating laws, heat balance, relaxation independence,
+failure handling and cross-backend agreement. Omit --fenicsx for SciPy only.
+The elevated current is a numerical test input, not an operating recommendation.

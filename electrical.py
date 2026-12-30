@@ -7,7 +7,7 @@ from scipy.sparse.linalg import spsolve
 from materials import SIGMA, UM
 
 
-def fenics_solution(x, cells, inlet, outlet):
+def fenics_solution(x, cells, inlet, outlet, sigma):
     import inspect
 
     import basix.ufl
@@ -39,7 +39,15 @@ def fenics_solution(x, cells, inlet, outlet):
         for mask, value in [(inlet, 1), (outlet, 0)]
     ]
     u, v = ufl.TrialFunction(V), ufl.TestFunction(V)
-    a = ufl.inner(ufl.grad(u), ufl.grad(v)) * ufl.dx
+    integrand = ufl.inner(ufl.grad(u), ufl.grad(v))
+    if np.ndim(sigma):
+        # DG0 has one coefficient per cell. DOLFINx reorders imported cells.
+        space = fem.functionspace(domain, ("DG", 0))
+        weight = fem.Function(space)
+        order = domain.topology.original_cell_index
+        weight.x.array[space.dofmap.list.reshape(-1)] = sigma[order] / SIGMA
+        integrand = weight * integrand
+    a = integrand * ufl.dx
     rhs = ufl.inner(fem.Constant(domain, 0.0), v) * ufl.dx
     extra = {}
     if "petsc_options_prefix" in inspect.signature(LinearProblem).parameters:
@@ -52,7 +60,7 @@ def fenics_solution(x, cells, inlet, outlet):
     return result
 
 
-def solve(c, xy, cu, backend, joule=True):
+def solve(c, xy, cu, backend, joule=True, sigma=SIGMA):
     used, inverse = np.unique(cu.ravel(), return_inverse=True)
     tri = inverse.reshape(-1, 3)
     points = xy[used]
@@ -60,7 +68,7 @@ def solve(c, xy, cu, backend, joule=True):
     inlet = (abs(X) < 1e-8) & (Z >= c.height - 1e-8)
     outlet = (abs(X - c.length) < 1e-8) & (Z <= 1e-8)
     v, j, area, stats = conduction(
-        points, tri, inlet, outlet, c.current, c.depth, backend, joule
+        points, tri, inlet, outlet, c.current, c.depth, backend, joule, sigma
     )
     p = points[tri]
     # Integrate downward current over each via, averaged along its height.
@@ -81,8 +89,10 @@ def solve(c, xy, cu, backend, joule=True):
     return points, tri, v, j, {k: float(val) for k, val in stats.items()}
 
 
-def conduction(points, tri, inlet, outlet, current, depth, backend, joule=True):
-    """Uniform conductor. Geometry in µm, current in A, voltage in V, J in A/m²."""
+def conduction(
+    points, tri, inlet, outlet, current, depth, backend, joule=True, sigma=SIGMA
+):
+    """Cellwise conductor. Geometry in µm, current in A, voltage in V, J in A/m²."""
     if (
         backend not in ("scipy", "fenicsx")
         or not inlet.any()
@@ -91,24 +101,24 @@ def conduction(points, tri, inlet, outlet, current, depth, backend, joule=True):
     ):
         raise ValueError("Check solver and distinct, nonempty terminal masks")
     # Work in SI throughout assembly, field recovery and power integration.
-    K, grad, area = assemble(points, tri, depth, SIGMA)
+    K, grad, area = assemble(points, tri, depth, sigma)
     free = ~(inlet | outlet)
     if backend == "fenicsx":
-        v = fenics_solution(points, tri, inlet, outlet)
+        v = fenics_solution(points, tri, inlet, outlet, sigma)
     else:
         v = inlet.astype(float)
         v[free] = spsolve(K[free][:, free], -(K @ v)[free])
     # Reactions at equipotential contacts give conservative terminal currents.
     v *= current / (K @ v)[inlet].sum()
     reactions = K @ v
-    j = -SIGMA * np.einsum("ni,nij->nj", v[tri], grad)
+    j = -np.asarray(sigma)[..., None] * np.einsum("ni,nij->nj", v[tri], grad)
     drop = v[inlet].mean()
     errors = {
         "terminal_error": abs(reactions[outlet].sum() + current) / current,
         "interior_error": np.max(abs(reactions[free]), initial=0.0) / current,
     }
     if joule:
-        power = ((j * j).sum(axis=1) * area).sum() * depth * UM / SIGMA
+        power = (heat_source(j, sigma) * area).sum() * depth * UM
         errors["power_error"] = abs(power / (drop * current) - 1)
     if (
         not np.isfinite(list(errors.values())).all()
@@ -125,3 +135,7 @@ def conduction(points, tri, inlet, outlet, current, depth, backend, joule=True):
     if joule:
         stats["power_uW"] = power * 1e6
     return v, j, area, stats
+
+
+def heat_source(j, sigma):
+    return (j * j).sum(axis=1) / sigma
