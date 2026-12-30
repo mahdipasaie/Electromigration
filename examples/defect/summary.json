@@ -1,0 +1,41 @@
+{
+  "utc": "2026-12-30T23:17:11.188761+00:00",
+  "backend": "scipy",
+  "parameters": {
+    "length": 32.0,
+    "rail": 2.0,
+    "height": 10.0,
+    "width": 4.0,
+    "pitch": 14.0,
+    "depth": 4.0,
+    "radius": 1.3,
+    "current": 0.01,
+    "size": 0.42
+  },
+  "units": "geometry in micrometres, current in amperes",
+  "conductivity_S_m": 58000000.0,
+  "nodes": 15950,
+  "copper": 13677,
+  "dielectric": 17942,
+  "triangles": 31619,
+  "command": "python main.py --length 32.0 --rail 2.0 --height 10.0 --width 4.0 --pitch 14.0 --depth 4.0 --radius 1.3 --current 0.01 --size 0.42 --backend scipy",
+  "versions": {
+    "python": "3.12.16",
+    "numpy": "2.3.5",
+    "scipy": "1.17.0",
+    "matplotlib": "3.10.8",
+    "gmsh": "5.0.0",
+    "meshio": "5.3.5"
+  },
+  "source_sha256": "653a64d5c2181e5dbcd4e599d3cfbd747a93890d32d6d3c04f5f071760f5850b",
+  "resistance_mOhm": 56.27822910431688,
+  "voltage_mV": 0.5627822910431688,
+  "power_uW": 5.627822910431112,
+  "max_balance_error": 3.3237301799715624e-13,
+  "terminal_error": 3.3237301799715624e-13,
+  "power_error": 1.0236256287043943e-13,
+  "interior_error": 3.7470027081099033e-14,
+  "left_percent": 47.26846094284624,
+  "right_percent": 52.731539057168774,
+  "branch_error": 1.5010215292932116e-13
+}

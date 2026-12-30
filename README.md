@@ -1,34 +1,44 @@
-# Electromigration | Stage 1 · Electrical current sharing
+# Current sharing in two copper vias
 
-How does a cavity in the left copper via change the current in its healthy neighbour at fixed total current? This first model calculates DC conduction and the Joule heat source. Thermal evolution, stress, atomic transport and lifetime prediction are future stages.
+How much current shifts to the neighbouring via when a cavity forms in the left one?
+This 2D finite element model solves steady DC conduction and computes the Joule heat source.
 
-## Run from the extracted folder
+![Mesh and current density for a 1.3 µm cavity](examples/defect/preview.png)
 
-Use the existing tsv environment. The default direct solver uses SciPy. If dependencies are missing, conda-forge supplies numpy scipy matplotlib python-gmsh meshio. Avoid installing a second Gmsh binding if one is already present.
+## Run
 
-    conda activate tsv
-    python -c "import numpy, scipy, gmsh, matplotlib, meshio"
-    python main.py --mesh-only
-    python main.py
-    python main.py --radius 1.3
-    python main.py --pitch 10 --radius 1.3
-    python validation/check.py
+Use Python 3.11 or 3.12 with the packages in `requirements.txt`. In a new environment, run
+`python -m pip install -r requirements.txt`. Skip this if the dependencies are already installed.
 
-For the optional DOLFINx backend use a recent real-scalar FEniCSx installation, in serial. This path has not been executed in the build environment. The second command compares both solvers on six meshes.
+```sh
+python main.py
+python main.py --radius 1.3
+python validation/check.py
+```
 
-    python main.py --backend fenicsx --radius 1.3
-    python validation/check.py --fenicsx
+Lengths are in µm and current is in A. Use `--pitch` for centre spacing, `--size` for
+mesh spacing and `--current` for total current. See `python main.py --help`.
+Each run creates a unique folder under `results/`. Open `report.md` for the figure,
+checks and rerun command, or `copper.vtu` in ParaView. Use `--mesh-only` to skip the solve.
 
-## Inspect the results
+## Reference cases
 
-Open plots/ for the mesh and current-density images. The colour scale clips the highest corner values for readability. Each results/ subfolder contains a Gmsh domain.msh in micrometres (physical groups 1 copper, 2 dielectric, 11 inlet, 12 outlet). Solved cases include summary.json and copper.vtu in metres for ParaView. Select J_A_per_m2 magnitude for current density or Joule_W_per_m3 for the heating source. Planar coordinates x,z are stored as x,y. Reruns with identical pitch, radius, size and backend replace the corresponding results. Back up examples before editing other parameters.
+At 10 mA, with 4 µm wide vias, 14 µm pitch and 4 µm depth, the SciPy results are
 
-## Model and checks
+| Left cavity radius | Left current | Right current | Resistance | Joule power |
+|---|---:|---:|---:|---:|
+| 0 µm | 50.00% | 50.00% | 55.24 mΩ | 5.52 µW |
+| 1.3 µm | 47.27% | 52.73% | 56.28 mΩ | 5.63 µW |
 
-Dimensions and current in config.py are illustrative. The 2D cross-section is extruded uniformly through 4 µm. Each via is a strip, and the circular cavity passes through that depth. This cannot represent current bypassing a spherical void in 3D.
+The cavity passes through the whole model depth. Real cylindrical vias can redistribute
+current in three dimensions. These examples do not predict void growth or lifetime.
 
-Solve div(sigma grad V) = 0 with linear triangular elements on copper only. The upper left end is equipotential, the lower right end grounded. All other boundaries block current. Scale a unit voltage solution to 10 mA using terminal reactions. Compute J = -sigma grad V. Branch currents are integrals of downward J over each leg multiplied by depth and divided by height. This averages cross-section currents over the leg, with zero contribution from the cavity.
+## Method and checks
 
-Check terminal balance, branch sum, interior residual and integrated Joule power against I times voltage drop. See validation/reference.txt for the three mesh sizes in each case. The check requires under 1% resistance change from the medium to fine mesh. Sharp corners lead to mesh-sensitive peak densities. Compare integrated quantities, not nodal peaks. The symmetric layout at zero radius gives a 50/50 split by rotational symmetry at every pitch. Introduce a cavity to study imbalance.
+Gmsh meshes the copper and dielectric. Linear triangles solve $\nabla\cdot(\sigma\nabla V)=0$
+in copper only. The upper left contact is equipotential, the lower right is grounded,
+and other surfaces are insulating. Scale the unit-voltage solution to the specified current.
+Compute $\mathbf{j}=-\sigma\nabla V$ and $q=|\mathbf{j}|^2/\sigma$.
 
-The example runs used Gmsh 5 and SciPy. Other mesher versions can produce different element counts. These are numerical checks, not experimental validation.
+[Verification notes](validation/README.md) cover the analytic benchmark, mesh sensitivity
+and optional FEniCSx comparison. Both backends run in serial.

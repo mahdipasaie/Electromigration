@@ -5,3 +5,10 @@ results/
 plots/
 .venv/
 .ruff_cache/
+
+.env
+.env.*
+*.pem
+*.key
+*.p12
+credentials*.json
