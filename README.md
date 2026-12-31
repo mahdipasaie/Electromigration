@@ -1,21 +1,23 @@
 # Electromigration in paired copper vias
 
-How does a manufacturing void in one copper via affect its neighbour? This 2D finite element model follows current redistribution, heating, stress and atomic transport in two parallel vias.
+How much extra current does a healthy via carry when its neighbour contains a void? This 2D finite element model compares two parallel copper vias at fixed total current and tracks how current redistribution affects heating, stress and atomic transport.
 
-At 10 mA, a **1.3 µm radius void** in the left via raises the right via’s share of current from **50.00% to 52.73%** in the reference geometry.
+[Model and switches](MODEL.md) · [Numerical verification](validation/README.md) · [Experimental validation proposal](validation/experimental/README.md)
 
-![Mesh and current density around a circular void in the left copper via](examples/defect/preview.png)
+## Reference result
 
-## How the physics connects
+At 10 mA, a 1.3 µm radius cavity in the left via shifts **0.27 mA** to the right via. Both vias are 4 µm wide, with 14 µm centre spacing and 4 µm out-of-plane depth.
 
-1. **Current and heat.** Current crowds around the void and shifts toward the other via. Joule heating raises the temperature. Optional feedback updates copper resistivity as the temperature changes.
-2. **Stress.** Copper and the surrounding dielectric expand differently. Their bonded interface constrains expansion and produces thermal stress.
-3. **Atomic transport.** Electron wind drives electromigration. Gradients in concentration, temperature and hydrostatic stress also move copper atoms.
-4. **Damage.** The model estimates new porosity from atomic depletion and recalculates resistance to check whether it crosses a chosen threshold.
+| Simulated case | Left current | Right current | Pair resistance |
+|---|---:|---:|---:|
+| [Healthy](examples/healthy/report.md) | 50.00% | 50.00% | 55.24 mΩ |
+| [Left via with cavity](examples/defect/report.md) | 47.27% | 52.73% | 56.28 mΩ |
 
-## Quick start
+![Mesh and current density for the paired vias with a circular cavity in the left via](examples/defect/preview.png)
 
-Use Python 3.11 or 3.12. From the repository root, compare the healthy and defective cases with electrical conduction and Joule heating enabled by default.
+## Run the model
+
+Use Python 3.11 or 3.12. From the repository root, install the dependencies and run both reference cases. The default SciPy solver computes electrical conduction and Joule heating.
 
 ```sh
 python -m pip install -r requirements.txt
@@ -23,7 +25,7 @@ python main.py
 python main.py --radius 1.3
 ```
 
-Run the same defect with all physics enabled.
+To include heat transfer, stress, atomic transport and damage screening, run
 
 ```sh
 python main.py --radius 1.3 --thermal --feedback --mechanics --expansion \
@@ -31,12 +33,19 @@ python main.py --radius 1.3 --thermal --feedback --mechanics --expansion \
   --voids --failure
 ```
 
-Omit `--feedback` to keep resistivity constant while solving for temperature. Use `python main.py --help` for all switches. Lengths are in µm and current is in A.
+Omit `--feedback` to solve for temperature with constant resistivity. Use `python main.py --help` for all options. Lengths are in µm and current is in A.
 
-Each run creates a folder under `results/`. Check `log.txt` for warnings and failures. Transport writes `history.csv` per step and temperature feedback writes `feedback.csv` per iteration. Open `report.md` for plots, checks and the exact rerun command, or load the `.vtu` fields in ParaView.
+## What happens during a run
 
-## Interpreting results
+1. Current crowds around the cavity. Joule heating raises the temperature, which can change copper resistivity.
+2. Bonded copper and dielectric expand at different rates, generating stress.
+3. Electron wind and gradients in concentration, temperature and hydrostatic stress drive copper atoms.
+4. The model estimates local porosity from depletion and recalculates resistance to screen for a threshold crossing.
 
-Use these results to compare scenarios. The model estimates porosity on a fixed mesh and holds the driving fields fixed during atomic transport. Blocking contacts can cause the strongest depletion at a terminal, so check the two via minima separately. **Threshold times are uncalibrated and cannot establish service life.**
+Each run gets a folder in `results/`. Start with `report.md` for plots and the rerun command, then check `log.txt` for warnings. `summary.json` records inputs and results. When enabled, transport writes `history.csv` and feedback writes `feedback.csv`. Open `.vtu` fields in ParaView.
 
-[Equations, parameters and switches](MODEL.md) · [Verification tests](validation/README.md)
+## What the results can tell us
+
+The [numerical tests](validation/README.md) check the equations and solvers. **Experimental validation is pending.** Local depletion remains mesh-sensitive, and blocking contacts can produce the largest depletion at a terminal. Compare the two via minima separately.
+
+The mesh and driving fields stay fixed during transport. A resistance threshold crossing cannot establish service life. The [validation proposal](validation/experimental/README.md) explains how to test copper drift and via resistance against published measurements.
