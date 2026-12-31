@@ -12,6 +12,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from config import Config, Physics
 from main import run
+import runlog
 import electrical, thermal, mechanics, transport, electrothermal
 
 
@@ -82,6 +83,33 @@ class Audit(unittest.TestCase):
         rate = ((final - initial) * test)[tri].mean(axis=1) / 10
         balance(volume * (rate - (derivative(test) * flux).sum(axis=1)))
 
+    def test_resolution(self):
+        xy = np.array([[0.0, 0.0], [3, 0], [0, 4]])
+        tri = np.array([[0, 1, 2]])
+        messages = []
+        runlog.mesh_checks(messages.append, xy, tri, np.empty((0, 3), dtype=int))
+        self.assertFalse(any("WARN" in x for x in messages))
+        xy[2, 1] = 0.001
+        runlog.mesh_checks(messages.append, xy, tri, np.empty((0, 3), dtype=int))
+        self.assertIn("Thin triangle", messages[-1])
+        xy[2, 1] = 4
+        args = (xy, tri, 1, 1e-12, np.array([[1e-7, 0]]), 10, 1, np.ones(3))
+        metrics = {}
+        before = transport.integrate(*args)
+        after = transport.integrate(*args, diagnostics=metrics.update)
+        np.testing.assert_array_equal(before[0], after[0])
+        self.assertAlmostEqual(metrics["min_altitude_um"], 2.4)
+        self.assertAlmostEqual(metrics["max_fourier"], 10 / 2.4**2)
+        self.assertAlmostEqual(metrics["max_courant"], 1 / 2.4)
+        self.assertGreaterEqual(metrics["condition_1_estimate"], 1)
+        runlog.time_checks(
+            messages.append,
+            Config(duration=10, steps=1),
+            Physics(diffusion=True),
+            metrics,
+        )
+        self.assertIn("--steps 2", messages[-1])
+
     def test_logs(self):
         with TemporaryDirectory() as tmp, redirect_stdout(StringIO()):
             p = Physics(
@@ -100,6 +128,7 @@ class Audit(unittest.TestCase):
                 self.assertIn("residual", text)
                 if steps > 1:
                     self.assertIn("mass error", text)
+                    self.assertIn("estimated condition", text)
 
 
 if __name__ == "__main__":

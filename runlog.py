@@ -80,3 +80,60 @@ def summary(log, c, s):
         log(
             f"Screening | R change {100*s['final_resistance_change']:.6g}% | {100*c.failure_fraction:g}% threshold {outcome}"
         )
+
+
+def mesh_checks(log, xy, cu, gap):
+    """Measure actual triangle sizes, which can differ from Gmsh's target."""
+    import numpy as np
+
+    cells = np.vstack((cu, gap))
+    p = xy[cells]
+    edges = p - np.roll(p, 1, axis=1)
+    lengths = np.linalg.norm(edges, axis=2)
+    twice_area = abs(edges[:, 0, 0] * edges[:, 1, 1] - edges[:, 0, 1] * edges[:, 1, 0])
+    quality = 2 * np.sqrt(3) * twice_area / np.sum(lengths**2, axis=1)
+    worst = quality.argmin()
+    log(
+        f"Mesh resolution | edge min/median/max {lengths.min():.4g}/{np.median(lengths):.4g}/{lengths.max():.4g} um | min quality {quality[worst]:.3g} (1 equilateral)"
+    )
+    if quality[worst] < 0.2:
+        x, z = p[worst].mean(axis=0)
+        log(
+            f"WARN | Thin triangle near ({x:.4g}, {z:.4g}) um. Inspect geometry clearance and local mesh sizing before trusting gradients."
+        )
+    return dict(
+        min_edge_um=float(lengths.min()),
+        max_edge_um=float(lengths.max()),
+        min_triangle_quality=float(quality.min()),
+    )
+
+
+def time_checks(log, c, physics, metrics):
+    dt = c.duration / c.steps
+    fo = metrics["max_fourier"]
+    co = metrics["max_courant"]
+    cond = metrics["condition_1_estimate"]
+    log(
+        f"Transport resolution | min Cu altitude {metrics['min_altitude_um']:.4g} um | dt {dt:g} s | max Fo {fo:.3g} | max Co {co:.3g}"
+    )
+    log(
+        f"Transport matrix | estimated condition (1-norm) {cond:.3g} | dt x rate bound {metrics['dt_rate_bound']:.3g}"
+    )
+    if cond > 1e10:
+        log(
+            "WARN | Poorly conditioned transport system. Check tiny elements, mesh grading and step size. A small residual may hide solution error."
+        )
+    if co == 0:
+        log(
+            "NOTE | Zero drift and uniform initial density. No transport transient expected."
+        )
+        return
+    if fo > 1 or co > 1 or metrics["dt_rate_bound"] > 10:
+        cause = "drift" if co > 1 else "diffusion" if fo > 1 else "fast mesh modes"
+        log(
+            f"WARN | Time resolution ({cause}): backward Euler may smooth fast changes. Compare --steps {2*c.steps} at fixed duration before trusting peaks or threshold times."
+        )
+    if physics.voids and dt > c.growth_time:
+        log(
+            f"WARN | dt exceeds porosity response time ({c.growth_time:g} s). Increase --steps to resolve the changing damage target."
+        )

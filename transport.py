@@ -3,12 +3,23 @@
 import numpy as np
 from scipy.constants import elementary_charge, Boltzmann
 from scipy.sparse import coo_matrix, diags
-from scipy.sparse.linalg import splu
+from scipy.sparse.linalg import splu, LinearOperator, onenormest, norm
 from fem import gradients
 from materials import UM
 
 
-def integrate(points, tri, depth, D, velocity, duration, steps, initial, observer=None):
+def integrate(
+    points,
+    tri,
+    depth,
+    D,
+    velocity,
+    duration,
+    steps,
+    initial,
+    observer=None,
+    diagnostics=None,
+):
     """Lumped P1 backward Euler. Velocity is elementwise in m/s."""
     grad, area = gradients(points, tri)
     volume = area * depth * UM
@@ -38,6 +49,28 @@ def integrate(points, tri, depth, D, velocity, duration, steps, initial, observe
     dt = duration / steps
     system = (diags(weights) + dt * A).tocsc()
     factor = splu(system)
+    if diagnostics is not None:
+        # Reuse the sparse LU. Never form an inverse or a dense global matrix.
+        inverse = LinearOperator(
+            system.shape,
+            matvec=factor.solve,
+            rmatvec=lambda x: factor.solve(x, trans="T"),
+            dtype=system.dtype,
+        )
+        # t=1 uses a deterministic start and a single vector at a time.
+        cond = float(norm(system, 1) * onenormest(inverse, t=1))
+        h = 2 * area / (UM * np.linalg.norm(edges, axis=2).max(axis=1))
+        speed = np.linalg.norm(velocity, axis=1)
+        rates = np.asarray(abs(A).sum(axis=1)).ravel() / weights
+        diagnostics(
+            dict(
+                min_altitude_um=float(h.min() / UM),
+                max_fourier=float(np.max(D * dt / h**2)),
+                max_courant=float(np.max(speed * dt / h)),
+                dt_rate_bound=float(dt * rates.max()),
+                condition_1_estimate=cond,
+            )
+        )
     density = initial.copy()
     original = weights @ density
     history = []
@@ -52,7 +85,7 @@ def integrate(points, tri, depth, D, velocity, duration, steps, initial, observe
         error = float(abs(weights @ density / original - 1))
         if not np.isfinite(density).all() or density.min() < 0 or error > 1e-8:
             raise RuntimeError(
-                f"Invalid concentration or mass balance at transport step {i}"
+                f"Transport step {i} at {i*dt:g} s: min C/C0={density.min():.4g}, mass error={error:.3g}. Check drift inputs and refine mesh and time steps."
             )
         history.append(
             dict(
@@ -96,7 +129,9 @@ def drift_velocity(c, points, tri, v, em, temperature, hydro=None, thermo=False)
     return c.diffusivity * force / (Boltzmann * temp)
 
 
-def solve(c, sol, cu, rise, em, hydro=None, thermo=False, observer=None):
+def solve(
+    c, sol, cu, rise, em, hydro=None, thermo=False, observer=None, diagnostics=None
+):
     points, tri, v, _, _ = sol
     temperature = np.full(len(points), c.sink, dtype=float)
     if rise is not None:
@@ -112,6 +147,7 @@ def solve(c, sol, cu, rise, em, hydro=None, thermo=False, observer=None):
         c.steps,
         np.ones(len(points)),
         observer,
+        diagnostics,
     )
     stats = dict(
         transport_history=history,

@@ -129,3 +129,26 @@ Depletion is one minus the minimum normalized density in the right via.
 Vary `--size` and `--steps` separately in the combined example in MODEL.md.
 Peak right-via depletion remains mesh sensitive. Check stress recovery near
 corners and contact conditions before using this local quantity for design.
+
+## Reading resolution warnings
+
+The logged edge range is measured on the generated mesh. Triangle quality
+is $4\sqrt{3}A/\sum_i l_i^2$ and values below 0.2 flag thin elements.
+The transient checks use each copper triangle's shortest altitude $h$,
+the actual step $\Delta t$ and the local drift speed. Steady solves have
+no physical time step.
+
+- Fo = $D\Delta t/h^2$ compares step duration with local diffusion time.
+- Co = $|v|\Delta t/h$ measures drift distance in mesh units.
+- The rate indicator $\Delta t\|M_L^{-1} A\|_\infty$ bounds the magnitude
+  of the fastest discrete eigenvalue times the step. It can overestimate
+  the rates excited by this loading. It is not a stiffness ratio.
+- The 1-norm condition estimate for $M_L+\Delta t A$ uses the existing
+  sparse LU factors. This lower estimate can miss ill-conditioning.
+  Above 1e10, inspect distorted elements and large differences in mesh size.
+
+Fo or Co above 1, or a rate indicator above 10, triggers an accuracy advisory
+when drift is present. These are heuristics, not backward Euler stability
+limits. Double --steps without changing --duration and compare the outputs
+of interest. For damage, also resolve --growth_time. Vary --size separately
+and recheck time resolution after refining. No warning changes solver settings.

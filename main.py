@@ -210,6 +210,7 @@ def run(
 def _simulate(c, backend, physics, preset, mesh_only, mode, now, folder, log):
     log("Meshing | Gmsh")
     xy, cu, gap = generate(c, folder / "domain.msh")
+    quality = runlog.mesh_checks(log, xy, cu, gap)
     log(f"Mesh | {len(xy)} nodes | {len(cu)} copper + {len(gap)} dielectric triangles")
     command = f"python main.py --preset {preset} " + (
         " ".join(f"--{k} {v}" for k, v in asdict(c).items())
@@ -231,6 +232,7 @@ def _simulate(c, backend, physics, preset, mesh_only, mode, now, folder, log):
         "preset": preset,
         "units": "geometry in micrometres, current in amperes, k in W/(m K), sink and stress_free in K, young in Pa, cte in 1/K",
         "conductivity_S_m": SIGMA,
+        "mesh_checks": quality,
         "nodes": len(xy),
         "copper": len(cu),
         "dielectric": len(gap),
@@ -294,6 +296,11 @@ def _simulate(c, backend, physics, preset, mesh_only, mode, now, folder, log):
             if physics.stress_migration
             else None
         )
+
+        def diagnostics(metrics):
+            s["transport_checks"] = metrics
+            runlog.time_checks(log, c, physics, metrics)
+
         density, flux, stats = transport.solve(
             c,
             domain,
@@ -303,6 +310,7 @@ def _simulate(c, backend, physics, preset, mesh_only, mode, now, folder, log):
             hydro,
             physics.thermomigration,
             observer,
+            diagnostics,
         )
         s.update(stats)
         if observer is not None:
