@@ -1,6 +1,7 @@
 """Serial P1 conduction. Unit potential drop followed by fixed-current scaling."""
 
 import numpy as np
+from runlog import finite
 from fem import assemble
 from scipy.sparse.linalg import spsolve
 
@@ -108,10 +109,12 @@ def conduction(
     else:
         v = inlet.astype(float)
         v[free] = spsolve(K[free][:, free], -(K @ v)[free])
+    finite("unit voltage", v)
     # Reactions at equipotential contacts give conservative terminal currents.
     v *= current / (K @ v)[inlet].sum()
     reactions = K @ v
     j = -np.asarray(sigma)[..., None] * np.einsum("ni,nij->nj", v[tri], grad)
+    finite("current density", j)
     drop = v[inlet].mean()
     errors = {
         "terminal_error": abs(reactions[outlet].sum() + current) / current,
@@ -127,6 +130,7 @@ def conduction(
     ):
         raise RuntimeError(f"Conservation failed: {errors}")
     stats = dict(
+        peak_J_A_m2=np.linalg.norm(j, axis=1).max(),
         resistance_mOhm=drop / current * 1e3,
         voltage_mV=drop * 1e3,
         max_balance_error=max(errors.values()),
@@ -138,4 +142,6 @@ def conduction(
 
 
 def heat_source(j, sigma):
-    return (j * j).sum(axis=1) / sigma
+    q = (j * j).sum(axis=1) / sigma
+    finite("Joule source", q)
+    return q

@@ -92,7 +92,7 @@ Linear copper resistivity with α = {c.alpha:g} K⁻¹. Conductivity spans
 {s['sigma_min']:.9g} to {s['sigma_max']:.9g} S/m.
 Converged in {len(s['feedback_history'])} iterations with relaxation {c.relaxation:g}.
 Maximum undamped temperature residual {s['feedback_history'][-1]['residual_K']:.3g} K
-(tolerance {c.tolerance:g} K). See summary.json for the iteration history.
+(tolerance {c.tolerance:g} K). See [feedback.csv](feedback.csv) for the iteration history.
 """
     if "peak_K" in s:
         text += f"""
@@ -110,6 +110,7 @@ Normalized thermal error {s['thermal_error']:.2e}.
 
 """
     if "transport_history" in s:
+        text += "\n[Transport step history](history.csv)\n"
         text += f"""
 ## Transient atomic transport
 
@@ -208,8 +209,10 @@ def run(
 
 
 def _simulate(c, backend, physics, preset, mesh_only, mode, now, folder, log):
+    runlog.stage("MESH")
     log("Meshing | Gmsh")
     xy, cu, gap = generate(c, folder / "domain.msh")
+    runlog.finite("node coordinates", xy)
     quality = runlog.mesh_checks(log, xy, cu, gap)
     log(f"Mesh | {len(xy)} nodes | {len(cu)} copper + {len(gap)} dielectric triangles")
     command = f"python main.py --preset {preset} " + (
@@ -245,6 +248,7 @@ def _simulate(c, backend, physics, preset, mesh_only, mode, now, folder, log):
     sol = None
     rise = None
     if physics.electrical:
+        runlog.stage("ELECTRICAL")
         log("Solving | electrical" + (" and steady heat" if physics.thermal else ""))
         try:
             sol, source, heat, sigma, history = electrothermal.solve(
@@ -262,7 +266,6 @@ def _simulate(c, backend, physics, preset, mesh_only, mode, now, folder, log):
                 sigma_max=float(sigma.max()),
                 reference_K=electrothermal.REFERENCE_K,
             )
-        export(folder / "copper.vtu", sol, source, sigma if physics.feedback else None)
         if physics.thermal:
             cells, rise, q, stats = heat
             s.update(
@@ -270,15 +273,23 @@ def _simulate(c, backend, physics, preset, mesh_only, mode, now, folder, log):
                 thermal_backend="scipy",
                 thermal_bc="bottom fixed at sink, other boundaries insulated",
             )
+        runlog.summary(log, c, s, "electrical")
+        runlog.stage("OUTPUT")
+        export(folder / "copper.vtu", sol, source, sigma if physics.feedback else None)
+        if physics.thermal:
             temperature(folder, c, xy, cells, rise, q)
     if physics.mechanics:
+        runlog.stage("MECHANICS")
         log("Solving | plane strain")
         cells, u, fields_out, stats = mechanics.solve(
             c, xy, cu, gap, rise if physics.expansion else None
         )
         s.update(stats)
+        runlog.summary(log, c, s, "mechanics")
+        runlog.stage("OUTPUT")
         stress_maps(folder, xy, cells, u, fields_out)
     if physics.diffusion:
+        runlog.stage("TRANSPORT")
         log("Solving | transient transport, backward Euler")
         domain = sol
         if domain is None:
@@ -314,9 +325,12 @@ def _simulate(c, backend, physics, preset, mesh_only, mode, now, folder, log):
         )
         s.update(stats)
         if observer is not None:
+            runlog.stage("DAMAGE")
             s.update(observer.export(folder))
+        runlog.summary(log, c, s, "transport")
+        runlog.stage("OUTPUT")
         concentration(folder, domain, density, flux)
-    runlog.summary(log, c, s)
+    runlog.stage("OUTPUT")
     picture(folder / "preview.png", c, xy, cu, gap, sol)
     record(folder, c, s)
     report = (folder / "report.md").read_text(encoding="utf-8")

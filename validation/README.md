@@ -152,3 +152,25 @@ when drift is present. These are heuristics, not backward Euler stability
 limits. Double --steps without changing --duration and compare the outputs
 of interest. For damage, also resolve --growth_time. Vary --size separately
 and recheck time resolution after refining. No warning changes solver settings.
+
+## Diagnosing a run
+
+Read the final status in `log.txt`, then find the first WARNING, ERROR or
+CRITICAL line. Times on the left are elapsed wall seconds. The physics label
+indicates where an issue was detected. An upstream field may be the cause.
+Nonfinite field indices are zero-based in the solver's local node or cell
+order. The mechanical stiffness diagonal spread is only a lower bound on
+the condition number for a supported positive-definite system.
+
+- `feedback.csv` records every completed iteration, including undamped
+  residual, ratio to the previous residual and electrical and thermal errors.
+  Ratios above one indicate growth. The first ratio is blank.
+- `history.csv` records each completed transport step in simulated seconds,
+  including concentration extrema, maximum local depletion rate (1/s),
+  solve residual and mass error. Damage adds growth in µm³/s, volume and
+  peak porosity. Resistance screening adds fractional resistance change
+  and its DC balance error. The log shows up to ten progress updates.
+
+Rows are written during the solve. If a step fails, use the last completed
+row and the step or iteration reported in the log. Each CSV exists only
+once its corresponding solver has completed at least one update.

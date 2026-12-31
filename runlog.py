@@ -1,18 +1,122 @@
-"""Small, line-buffered per-run diagnostic record. No global logging handlers."""
+"""Run-local diagnostics. No global handlers or changes to solver settings."""
 
-from contextlib import contextmanager
+import csv
+from contextlib import contextmanager, ExitStack
+from contextvars import ContextVar
+from pathlib import Path
 from time import perf_counter
 from traceback import extract_tb
+
+import numpy as np
+
+_active = ContextVar("simulation_log", default=None)
+
+
+class Log:
+    def __init__(self, folder, stack):
+        self.folder = folder
+        self.stack = stack
+        self.stream = stack.enter_context(
+            (folder / "log.txt").open("w", encoding="utf-8", buffering=1)
+        )
+        self.start = perf_counter()
+        self.stage = "RUN"
+        self.position = ""
+        self.warnings = 0
+        self.writers = {}
+
+    def __call__(self, message, level="INFO", stage=None):
+        if message.startswith("WARN | "):
+            level, message = "WARNING", message[7:]
+        self.warnings += level == "WARNING"
+        print(
+            f"{perf_counter()-self.start:7.2f}s [{level}] [{stage or self.stage}] {message}",
+            file=self.stream,
+        )
+
+    def row(self, name, data):
+        if name not in self.writers:
+            stream = self.stack.enter_context(
+                (self.folder / name).open(
+                    "w", newline="", encoding="utf-8", buffering=1
+                )
+            )
+            self.writers[name] = csv.DictWriter(stream, fieldnames=list(data))
+            self.writers[name].writeheader()
+        self.writers[name].writerow(data)
+
+
+def stage(name, position=""):
+    log = _active.get()
+    if log:
+        log.stage, log.position = name, position
+
+
+def finite(field, values):
+    bad = ~np.isfinite(values)
+    if np.any(bad):
+        index = tuple(map(int, np.unravel_index(np.argmax(bad), np.shape(values))))
+        raise FloatingPointError(
+            f"{field}{index} = {np.asarray(values)[index]} (nonfinite)"
+        )
+
+
+def force(name, values):
+    stage(name)
+    finite("driving force", values)
+    log = _active.get()
+    if log:
+        log(f"Peak driving force {np.linalg.norm(values,axis=1).max():.4g} N/atom")
+
+
+def stiffness(K, free):
+    # For SPD stiffness matrices, diagonal spread bounds condition from below.
+    log = _active.get()
+    if log and free.any():
+        d = K.diagonal()[free]
+        finite("stiffness diagonal", d)
+        if d.min() <= 0:
+            raise ValueError("Nonpositive stiffness diagonal. Check supports and mesh.")
+        spread = d.max() / d.min()
+        log(f"Stiffness diagonal spread {spread:.3g} (condition lower bound)")
+        if spread > 1e10:
+            log("Check material contrast and distorted elements.", "WARNING")
+
+
+def feedback(row):
+    log = _active.get()
+    if log:
+        log.row("feedback.csv", row)
+        if (
+            row["residual_ratio"] is not None
+            and row["residual_ratio"] > 1
+            and not getattr(log, "growth_warned", False)
+        ):
+            log(
+                f"Feedback residual grew at iteration {row['iteration']}. If sustained, check loading or reduce --relaxation.",
+                "WARNING",
+            )
+            log.growth_warned = True
+
+
+def timestep(i, steps, row):
+    log = _active.get()
+    if not log:
+        return
+    log.row("history.csv", dict(step=i, **row))
+    if (10 * i) // steps != (10 * (i - 1)) // steps:
+        log(
+            f"Step {i}/{steps} | t {row['time_s']:g} s | C/C0 {row['minimum']:.7g}..{row['maximum']:.7g} | mass error {row['mass_error']:.2e}",
+            stage="TRANSPORT",
+        )
 
 
 @contextmanager
 def run_log(folder):
-    start = perf_counter()
-    with (folder / "log.txt").open("w", encoding="utf-8", buffering=1) as stream:
-
-        def log(message):
-            print(f"{perf_counter()-start:7.2f}s  {message}", file=stream)
-
+    with ExitStack() as stack:
+        log = Log(folder, stack)
+        token = _active.set(log)
+        stack.callback(_active.reset, token)
         try:
             yield log
         except (Exception, KeyboardInterrupt) as exc:
@@ -22,55 +126,77 @@ def run_log(folder):
                     f"Last feedback step {len(history)} | residual {history[-1]['residual_K']:.3g} K"
                 )
             frame = extract_tb(exc.__traceback__)[-1]
+            level = (
+                "CRITICAL"
+                if isinstance(exc, (FloatingPointError, MemoryError))
+                else "ERROR"
+            )
             log(
-                f"FAILED | {frame.name} line {frame.lineno} | {type(exc).__name__}: {exc}"
+                f"FAILED {log.position} | {Path(frame.filename).name}:{frame.lineno} {frame.name} | {type(exc).__name__}: {exc}",
+                level,
             )
             raise
         else:
+            status = (
+                f"COMPLETE WITH WARNINGS ({log.warnings})"
+                if log.warnings
+                else "COMPLETE"
+            )
             log(
-                "COMPLETE | Single-run checks only. Mesh and time-step convergence require refinement."
+                f"{status} | Mesh and time-step convergence require refinement.",
+                stage="RUN",
             )
 
 
-def summary(log, c, s):
-    if "resistance_mOhm" in s:
+def summary(log, c, s, group):
+    if group == "electrical":
+        stage("ELECTRICAL")
         log(
-            f"DC | R {s['resistance_mOhm']:.6g} mOhm | left/right {s['left_percent']:.4f}/{s['right_percent']:.4f}% | max balance error {s['max_balance_error']:.2e}"
+            f"Peak |J| {s['peak_J_A_m2']:.4g} A/m² | R {s['resistance_mOhm']:.6g} mOhm | left/right {s['left_percent']:.4f}/{s['right_percent']:.4f}% | max balance error {s['max_balance_error']:.2e}"
         )
-    if "power_uW" in s:
+    if group == "electrical" and "power_uW" in s:
+        stage("JOULE")
         log(
             f"Joule | {s['power_uW']:.6g} uW | duty {c.duty:g} | power error {s['power_error']:.2e}"
         )
-    if "peak_K" in s:
+    if group == "electrical" and "peak_K" in s:
+        stage("THERMAL")
         log(
-            f"Heat | peak rise {s['peak_rise_K']:.6g} K | removed {s['heat_out_W']*1e6:.6g} uW | balance error {s['thermal_error']:.2e}"
+            f"T {s['min_K']:.8g}..{s['peak_K']:.8g} K | peak rise {s['peak_rise_K']:.6g} K | removed {s['heat_out_W']*1e6:.6g} uW | balance error {s['thermal_error']:.2e}"
         )
-    if "feedback_history" in s:
+    if group == "electrical" and "feedback_history" in s:
+        stage("COUPLING")
         h = s["feedback_history"]
         log(
-            f"Feedback | converged in {len(h)}/{c.iterations} | undamped residual {h[0]['residual_K']:.3g} -> {h[-1]['residual_K']:.3g} K | tolerance {c.tolerance:g} K"
+            f"Relaxation {c.relaxation:g} | converged in {len(h)}/{c.iterations} | undamped residual {h[0]['residual_K']:.3g} -> {h[-1]['residual_K']:.3g} K | tolerance {c.tolerance:g} K"
         )
-    if "mechanical_error" in s:
+    if group == "mechanics":
+        stage("MECHANICS")
         log(
-            f"Mechanics | Cu mean von Mises {s['cu_mean_vm_Pa']:.6g} Pa | equilibrium residual {s['mechanical_error']:.2e}"
+            f"Max displacement {s['max_displacement_m']:.4g} m | Cu peak {s['cu_max_vm_Pa']:.5g} Pa | Cu mean von Mises {s['cu_mean_vm_Pa']:.6g} Pa | equilibrium residual {s['mechanical_error']:.2e}"
         )
-    if "transport_history" in s:
+    if group == "transport":
+        stage("TRANSPORT")
         log(
             f"Transport | {c.steps} x {c.duration/c.steps:g} s | max element Pe {s['transport_max_pe']:.3g} (limit 2) | mass error {s['transport_mass_error']:.2e} | solve residual {s['transport_residual']:.2e}"
         )
         log(
             f"Final C/C0 | {s['min_relative_density']:.9g} to {s['max_relative_density']:.9g} | via minima L {s['left_min_relative_density']:.9g}, R {s['right_min_relative_density']:.9g}"
         )
+        log(
+            f"Max drift {s['max_drift_m_s']:.4g} m/s | max final normalized flux {s['max_flux_m_s']:.4g} m/s"
+        )
         point = s.get("minimum_location_um")
         if point and (abs(point[0]) < 1e-8 or abs(point[0] - c.length) < 1e-8):
             log(
                 "NOTE | Minimum density at a blocking terminal. Check via minima before interpreting damage."
             )
-    if "peak_porosity" in s:
+    if group == "transport" and "peak_porosity" in s:
+        stage("DAMAGE")
         log(
-            f"Damage | estimated peak new porosity {100*s['peak_porosity']:.6g}% | fixed driving fields, uncalibrated"
+            f"dt/growth time {c.duration/c.steps/c.growth_time:.3g} | estimated peak new porosity {100*s['peak_porosity']:.6g}% | fixed driving fields, uncalibrated"
         )
-    if s.get("final_resistance_change") is not None:
+    if group == "transport" and s.get("final_resistance_change") is not None:
         t = s["threshold_time_s"]
         outcome = (
             f"first sampled at {t:g} s"

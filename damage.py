@@ -2,6 +2,7 @@
 
 import numpy as np
 import electrical
+import runlog
 from fem import gradients
 from materials import UM
 
@@ -23,20 +24,32 @@ class Porosity:
     def __call__(self, density, row):
         # Relax irreversibly toward the local excess vacancy fraction.
         c = self.c
+        runlog.stage("DAMAGE", f"step {len(self.records)+1}, t={row['time_s']:g} s")
         target = np.maximum(1 - density[self.tri].mean(axis=1) - c.nucleation, 0)
         self.fraction += -np.expm1(-c.duration / c.steps / c.growth_time) * np.maximum(
             target - self.fraction, 0
         )
+        runlog.finite("porosity", self.fraction)
+        if self.fraction.min() < 0 or self.fraction.max() > 1:
+            raise ValueError("Porosity outside [0,1]")
+        previous = self.records[-1]["void_volume_um3"] if self.records else 0
+        volume = float(self.volume @ self.fraction / UM**3)
         row.update(
-            void_volume_um3=float(self.volume @ self.fraction / UM**3),
+            growth_um3_s=(volume - previous) / (c.duration / c.steps),
+            void_volume_um3=volume,
             peak_porosity=float(self.fraction.max()),
         )
         if self.failure:
+            runlog.stage(
+                "DAMAGE/DC", f"step {len(self.records)+1}, t={row['time_s']:g} s"
+            )
             damaged = self.sigma * np.maximum(1 - self.fraction, 1e-6)
             result = electrical.solve(c, self.xy, self.cu, "scipy", False, damaged)[-1]
             ratio = result["resistance_mOhm"] / self.initial - 1
             row.update(
-                resistance_mOhm=result["resistance_mOhm"], resistance_change=ratio
+                electrical_error=result["max_balance_error"],
+                resistance_mOhm=result["resistance_mOhm"],
+                resistance_change=ratio,
             )
             if self.crossing is None and ratio >= c.failure_fraction:
                 self.crossing = row["time_s"]
@@ -66,7 +79,7 @@ class Porosity:
             facecolors=100 * self.fraction,
             cmap="magma",
             vmin=0,
-            vmax=max(1e-10, 100 * self.fraction.max())
+            vmax=max(1e-10, 100 * self.fraction.max()),
         )
         ax.set(
             aspect="equal",

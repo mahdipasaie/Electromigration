@@ -1,6 +1,7 @@
 """Small-strain isotropic plane strain in x,z. Tension is positive."""
 
 import numpy as np
+from runlog import finite, stiffness
 from scipy.sparse import coo_matrix
 from scipy.sparse.linalg import spsolve
 from fem import gradients
@@ -37,8 +38,10 @@ def elasticity(xy, cells, depth, young, nu, eigenstrain, fixed):
     rhs = np.bincount(dofs.ravel(), weights=forces.ravel(), minlength=xy.size)
     free = ~fixed.ravel()
     u = np.zeros(xy.size)
+    stiffness(K, free)
     if free.any() and rhs.any():
         u[free] = spsolve(K[free][:, free], rhs[free])
+    finite("displacement", u.reshape(-1, 2))
     residual = K @ u - rhs
     err = np.max(abs(residual[free]), initial=0) / max(np.max(abs(rhs)), 1e-30)
     if not np.isfinite(err) or err > 1e-6:
@@ -55,6 +58,8 @@ def elasticity(xy, cells, depth, young, nu, eigenstrain, fixed):
         hydrostatic_Pa=(sx + sy + sz) / 3,
         von_Mises_Pa=vm,
     )
+    for name, field in fields.items():
+        finite(name, field)
     return u.reshape(-1, 2), fields, float(err)
 
 

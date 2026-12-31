@@ -33,7 +33,7 @@ python main.py --radius 1.3 --thermal --feedback --mechanics --expansion \
 
 Omit `--feedback` to keep resistivity constant while solving for temperature. Use `python main.py --help` for all switches. Lengths are in µm and current is in A.
 
-Each run creates a folder under `results/`. Check `log.txt` for solver diagnostics and failures. Open `report.md` for plots, checks and the exact rerun command, or load the `.vtu` fields in ParaView.
+Each run creates a folder under `results/`. Check `log.txt` for warnings and failures. Transport writes `history.csv` per step and temperature feedback writes `feedback.csv` per iteration. Open `report.md` for plots, checks and the exact rerun command, or load the `.vtu` fields in ParaView.
 
 ## Interpreting results
 

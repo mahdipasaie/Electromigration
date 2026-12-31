@@ -1,6 +1,7 @@
 """Transient normalized copper density with blocking boundaries and fixed geometry."""
 
 import numpy as np
+import runlog
 from scipy.constants import elementary_charge, Boltzmann
 from scipy.sparse import coo_matrix, diags
 from scipy.sparse.linalg import splu, LinearOperator, onenormest, norm
@@ -75,8 +76,11 @@ def integrate(
     original = weights @ density
     history = []
     for i in range(1, steps + 1):
+        runlog.stage("TRANSPORT", f"step {i}, t={i*dt:g} s")
         rhs = weights * density
+        previous = density
         density = factor.solve(rhs)
+        runlog.finite("relative density", density)
         residual = float(
             np.max(abs(system @ density - rhs)) / max(np.max(abs(rhs)), 1e-30)
         )
@@ -90,6 +94,7 @@ def integrate(
         history.append(
             dict(
                 time_s=i * dt,
+                max_depletion_rate_s=float(np.max(previous - density) / dt),
                 mass_error=error,
                 solve_residual=residual,
                 minimum=float(density.min()),
@@ -98,10 +103,13 @@ def integrate(
         )
         if observer is not None:
             observer(density, history[-1])
+        runlog.timestep(i, steps, history[-1])
+    runlog.stage("TRANSPORT")
     flux = (
         -D * np.einsum("ni,nij->nj", density[tri], grad)
         + velocity * density[tri].mean(axis=1)[:, None]
     )
+    runlog.finite("normalized flux", flux)
     return density, flux, history, float(pe)
 
 
@@ -116,16 +124,23 @@ def drift_velocity(c, points, tri, v, em, temperature, hydro=None, thermo=False)
         raise ValueError("Transport requires positive absolute temperature")
     force = np.zeros((len(tri), 2))
     if em:
-        force -= c.charge * elementary_charge * gradient(v)
+        term = c.charge * elementary_charge * gradient(v)
+        runlog.force("ELECTROMIGRATION", -term)
+        force -= term
     if thermo:
-        force -= c.heat_transport * elementary_charge * gradient(temperature) / temp
+        term = c.heat_transport * elementary_charge * gradient(temperature) / temp
+        runlog.force("THERMOMIGRATION", -term)
+        force -= term
     if hydro is not None:
         # Area-weighted recovery on copper only. Positive stress denotes tension.
         def lump(values):
             return np.bincount(tri.ravel(), weights=np.repeat(values, 3))
 
         recovered = lump(area * hydro) / lump(area)
-        force += c.atomic_volume * gradient(recovered)
+        term = c.atomic_volume * gradient(recovered)
+        runlog.force("STRESS MIGRATION", term)
+        force += term
+    runlog.stage("TRANSPORT")
     return c.diffusivity * force / (Boltzmann * temp)
 
 
@@ -137,6 +152,7 @@ def solve(
     if rise is not None:
         temperature += rise[np.unique(cu)]
     velocity = drift_velocity(c, points, tri, v, em, temperature, hydro, thermo)
+    runlog.finite("drift velocity", velocity)
     density, flux, history, pe = integrate(
         points,
         tri,
@@ -150,6 +166,8 @@ def solve(
         diagnostics,
     )
     stats = dict(
+        max_drift_m_s=float(np.linalg.norm(velocity, axis=1).max()),
+        max_flux_m_s=float(np.linalg.norm(flux, axis=1).max()),
         transport_history=history,
         transport_max_pe=pe,
         transport_residual=max(r["solve_residual"] for r in history),

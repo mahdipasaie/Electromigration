@@ -1,6 +1,7 @@
 """Steady heat diffusion, perfect interfaces, prescribed sink and insulated remainder."""
 
 import numpy as np
+from runlog import finite
 from scipy.sparse.linalg import spsolve
 from fem import assemble
 from materials import UM
@@ -18,6 +19,7 @@ def diffusion(xy, cells, depth, k, q, fixed):
     rise = np.zeros(len(xy))
     free = ~fixed
     rise[free] = spsolve(K[free][:, free], load[free])
+    finite("temperature rise", rise)
     residual = K @ rise - load
     removed = -residual[fixed].sum()
     total = watts.sum()
@@ -40,6 +42,9 @@ def solve(c, xy, cu, gap, source, power_uW):
     rise, stats = diffusion(xy, cells, c.depth, k, q, fixed)
     if not np.isclose(stats["heat_in_W"] * 1e6, power_uW, rtol=1e-8, atol=0):
         raise RuntimeError("Electrical and thermal source powers disagree")
+    if c.sink + rise.min() <= 0:
+        raise ValueError("Nonpositive absolute temperature. Check thermal inputs.")
+    stats["min_K"] = float(c.sink + rise.min())
     peak = rise.argmax()
     stats.update(
         peak_rise_K=float(rise[peak]),

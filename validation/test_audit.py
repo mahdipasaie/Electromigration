@@ -6,6 +6,8 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+import csv
+from unittest.mock import patch
 
 import numpy as np
 
@@ -110,6 +112,37 @@ class Audit(unittest.TestCase):
         )
         self.assertIn("--steps 2", messages[-1])
 
+    def test_bad_step(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            xy = np.array([[0.0, 0.0], [1, 0], [0, 1]])
+            tri = np.array([[0, 1, 2]])
+            with self.assertRaises(FloatingPointError), runlog.run_log(folder):
+                with patch("transport.splu") as lu:
+                    lu.return_value.solve.side_effect = [
+                        np.ones(3),
+                        np.array([1.0, np.nan, 1.0]),
+                    ]
+                    transport.integrate(
+                        xy, tri, 1, 1e-16, np.zeros((1, 2)), 20, 2, np.ones(3)
+                    )
+            text = (folder / "log.txt").read_text()
+            self.assertIn("[CRITICAL] [TRANSPORT] FAILED step 2", text)
+            self.assertIn("relative density(1,)", text)
+            self.assertEqual(len((folder / "history.csv").read_text().splitlines()), 2)
+            self.assertNotIn("COMPLETE", text)
+
+    def test_interruption(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            with self.assertRaises(KeyboardInterrupt), runlog.run_log(folder):
+                runlog.timestep(
+                    1, 2, dict(time_s=1, minimum=1, maximum=1, mass_error=0)
+                )
+                raise KeyboardInterrupt()
+            self.assertEqual(len((folder / "history.csv").read_text().splitlines()), 2)
+            self.assertIn("KeyboardInterrupt", (folder / "log.txt").read_text())
+
     def test_logs(self):
         with TemporaryDirectory() as tmp, redirect_stdout(StringIO()):
             p = Physics(
@@ -129,6 +162,10 @@ class Audit(unittest.TestCase):
                 if steps > 1:
                     self.assertIn("mass error", text)
                     self.assertIn("estimated condition", text)
+                    with next(root.glob("*/history.csv")).open() as f:
+                        self.assertEqual(len(list(csv.DictReader(f))), 20)
+                    self.assertEqual(text.count("] Step "), 10)
+                self.assertTrue(next(root.glob("*/feedback.csv")).is_file())
 
 
 if __name__ == "__main__":
