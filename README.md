@@ -1,5 +1,7 @@
 # Electromigration in paired copper vias
 
+Created and maintained by [Mahdi Pashaei](https://github.com/mahdipasaie) · [MIT license](LICENSE) · [Citation](CITATION.cff)
+
 How much extra current does a healthy via carry when its neighbour contains a void? This 2D finite element model compares two parallel copper vias at fixed total current and tracks how current redistribution affects heating, stress and atomic transport.
 
 [Model and switches](MODEL.md) · [Numerical verification](validation/README.md) · [Experimental validation proposal](validation/experimental/README.md)
@@ -49,3 +51,9 @@ Each run gets a folder in `results/`. Start with `report.md` for plots and the r
 The [numerical tests](validation/README.md) check the equations and solvers. **Experimental validation is pending.** Local depletion remains mesh-sensitive, and blocking contacts can produce the largest depletion at a terminal. Compare the two via minima separately.
 
 The mesh and driving fields stay fixed during transport. A resistance threshold crossing cannot establish service life. The [validation proposal](validation/experimental/README.md) explains how to test copper drift and via resistance against published measurements.
+
+## Citation and provenance
+
+Please cite Mahdi Pashaei, *Electromigration in paired copper vias*, with the [release](https://github.com/mahdipasaie/Electromigration/releases) or commit used. The example data are simulation outputs from this project. Published measurements and material parameters are credited to their sources in the model reference and validation proposal.
+
+The MIT license covers this project's original code and documentation. Third-party packages and cited works retain their own licenses.

@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: "Please cite this software and identify the release or commit used for your results."
+type: software
+title: "Electromigration in paired copper vias"
+authors:
+  - family-names: Pashaei
+    given-names: Mahdi
+    website: "https://github.com/mahdipasaie"
+repository-code: "https://github.com/mahdipasaie/Electromigration"
+license: MIT
+version: "0.1.0"
+keywords:
+  - electromigration
+  - copper interconnects
+  - finite element method

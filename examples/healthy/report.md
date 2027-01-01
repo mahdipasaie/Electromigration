@@ -21,11 +21,13 @@ All other copper boundaries are insulating. Conductivity is 5.8e+07 S/m.
 
 Current, power and residual checks passed. Maximum normalized error was 1.47e-13
 (limit 1e-6). This checks consistency only. It does not measure discretization error.
-The model does not predict temperature, degradation or lifetime.
+This electrical-only run does not calculate temperature, degradation or lifetime.
 
 ![Simulation output](preview.png)
 
-## Reproduce from the project root
+## Reproduce the electrical case from the project root
+
+This archived example predates the optional coupled solvers. Mesh counts and output metadata can vary with software versions.
 
 ```sh
 python main.py --length 32.0 --rail 2.0 --height 10.0 --width 4.0 --pitch 14.0 --depth 4.0 --radius 0.0 --current 0.01 --size 0.42 --backend scipy
